@@ -409,6 +409,24 @@ select {
   font-size: 0.9rem;
 }
 
+/* Colonne de boutons à droite d'un article (onglet Stock) */
+.element-boutons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Sur téléphone : les boutons passent sous les infos de l'article */
+@media (max-width: 480px) {
+  .element-liste:has(.element-boutons) {
+    flex-wrap: wrap;
+  }
+  .element-boutons {
+    width: 100%;
+  }
+}
+
 /* Grosse case à cocher, facile à toucher */
 .element-liste input[type="checkbox"] {
   width: 28px;
