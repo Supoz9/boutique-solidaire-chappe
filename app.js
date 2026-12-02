@@ -35,13 +35,21 @@ const FAMILLES = [
   { code: "M", libelle: "Mixte" }
 ];
 
+// Liste définie par les élèves d'après ce qu'il y a dans la boutique
 const CATEGORIES = [
-  { code: "VEST", libelle: "Veste" },
-  { code: "PANT", libelle: "Pantalon" },
-  { code: "CHEM", libelle: "Chemise" },
   { code: "PULL", libelle: "Pull" },
+  { code: "VEST", libelle: "Veste" },
+  { code: "JEAP", libelle: "Jean PFMP" },
+  { code: "JEAV", libelle: "Jean ville" },
+  { code: "HAUT", libelle: "Haut" },
+  { code: "TSHI", libelle: "T-shirt" },
+  { code: "CHEM", libelle: "Chemise PFMP" },
+  { code: "PANT", libelle: "Pantalon de ville" },
   { code: "CHAU", libelle: "Chaussures" },
-  { code: "ACCE", libelle: "Accessoire" }
+  { code: "BIJO", libelle: "Bijoux" },
+  // Fournitures scolaires : utiliser la famille "Mixte" et la taille "TU"
+  { code: "ECRI", libelle: "Fournitures scolaires – Écriture" },   // stylos, crayons, feutres, gommes...
+  { code: "PAPE", libelle: "Fournitures scolaires – Papeterie" }   // cahiers, feuilles, classeurs...
 ];
 
 // Les tailles sont rangées par groupes (affichés avec <optgroup>)
@@ -51,7 +59,7 @@ const TAILLES = {
     "34", "35", "36", "37", "38", "39", "40", "41", "42", "43",
     "44", "45", "46", "47", "48", "50", "52"
   ],
-  "Autre": ["TU"]   // TU = Taille Unique (ceintures, cravates...)
+  "Autre": ["TU"]   // TU = Taille Unique (bijoux, fournitures scolaires...)
 };
 
 const USAGES = ["Tenue de stage (PFMP)", "Quotidien"];
