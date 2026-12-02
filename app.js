@@ -531,7 +531,17 @@ function quandQrCodeLu(texteLu) {
   }
   scanEnPause = true;
   vibrer(80);
-  afficherFicheScan(texteLu.trim());
+  afficherFicheScan(normaliserCode(texteLu));
+}
+
+/**
+ * Nettoie le texte lu dans le QR code avant de chercher l'article :
+ * on enlève les espaces et on met en MAJUSCULES (ex : " m-ecri-tu-001 " -> "M-ECRI-TU-001").
+ * Le QR code ne contient QUE l'identifiant : toutes les autres infos
+ * (usage, statut...) sont retrouvées dans le stock grâce à lui.
+ */
+function normaliserCode(texteLu) {
+  return String(texteLu).replace(/\s+/g, "").toUpperCase();
 }
 
 /**
@@ -660,8 +670,18 @@ function soumettreFormulaireAjout(evenement) {
   zone.innerHTML = '<div class="carte fiche fiche-succes">'
     + '<p class="fiche-titre">✅ ' + nouveaux.length + " article(s) ajouté(s) au stock</p>"
     + '<div class="grille-qr"></div>'
+    + '<button type="button" class="btn btn-principal btn-geant" id="btn-imprimer-nouveaux">🖨️ Imprimer l\'étiquette</button>'
     + "</div>";
   const grille = zone.querySelector(".grille-qr");
+
+  // Bouton "Imprimer l'étiquette" : imprime tout de suite les étiquettes des articles créés
+  const idsNouveaux = nouveaux.map(function (a) { return a.id_unique; });
+  if (idsNouveaux.length > 1) {
+    $("btn-imprimer-nouveaux").textContent = "🖨️ Imprimer les " + idsNouveaux.length + " étiquettes";
+  }
+  $("btn-imprimer-nouveaux").addEventListener("click", function () {
+    imprimerEtiquettes(idsNouveaux);
+  });
 
   nouveaux.forEach(function (article) {
     const bloc = document.createElement("div");
@@ -752,7 +772,7 @@ function cocherToutesEtiquettes(cocher) {
 }
 
 /**
- * Prépare les planches A4 (24 étiquettes par page) puis lance l'impression.
+ * Bouton "Imprimer une planche" : imprime les articles cochés dans la liste.
  */
 function imprimerPlanche() {
   // On garde l'ordre d'affichage de la liste (les plus récents d'abord)
@@ -764,7 +784,18 @@ function imprimerPlanche() {
     afficherMessage("Cochez au moins un article à imprimer.", "alerte");
     return;
   }
+  imprimerEtiquettes(ids);
+}
 
+/**
+ * Prépare les planches A4 (24 étiquettes par page) puis lance l'impression.
+ * Utilisée par la planche (articles cochés), par le bouton affiché après
+ * l'ajout d'un article et par le bouton "Étiquette" de l'onglet Stock.
+ * Chaque étiquette contient : le QR code (= l'identifiant seul),
+ * l'identifiant en clair, la taille et la catégorie.
+ * @param {string[]} ids - les identifiants des articles à imprimer
+ */
+function imprimerEtiquettes(ids) {
   const zone = $("zone-impression");
   zone.innerHTML = "";
 
@@ -775,6 +806,9 @@ function imprimerPlanche() {
 
     ids.slice(debut, debut + ETIQUETTES_PAR_PAGE).forEach(function (id) {
       const article = trouverArticle(id);
+      if (!article) {
+        return;      // article introuvable (ne devrait pas arriver) : on passe au suivant
+      }
 
       const etiquette = document.createElement("div");
       etiquette.className = "etiquette";
@@ -842,7 +876,10 @@ function afficherStock() {
       + "<br>" + echapperHtml(a.usage) + " · entré le " + echapperHtml(formaterDate(a.date_entree))
       + "</span>"
       + "</div>"
+      + '<div class="element-boutons">'
+      + '<button type="button" class="btn btn-secondaire" data-etiquette="' + echapperHtml(a.id_unique) + '">🖨️ Imprimer l\'étiquette</button>'
       + '<button type="button" class="btn btn-succes" data-id="' + echapperHtml(a.id_unique) + '">🎁 Marquer comme donné</button>'
+      + "</div>"
       + "</li>";
   }).join("");
 }
@@ -851,6 +888,13 @@ function afficherStock() {
  * Bouton de secours "Marquer comme donné" (si la caméra n'est pas utilisée).
  */
 function clicListeStock(evenement) {
+  // Bouton "Imprimer l'étiquette" (étiquette perdue, abîmée ou jamais imprimée)
+  const boutonEtiquette = evenement.target.closest("button[data-etiquette]");
+  if (boutonEtiquette) {
+    imprimerEtiquettes([boutonEtiquette.dataset.etiquette]);
+    return;
+  }
+
   const bouton = evenement.target.closest("button[data-id]");
   if (!bouton) {
     return;
