@@ -41,7 +41,10 @@ const CATEGORIES = [
   { code: "CHEM", libelle: "Chemise" },
   { code: "PULL", libelle: "Pull" },
   { code: "CHAU", libelle: "Chaussures" },
-  { code: "ACCE", libelle: "Accessoire" }
+  { code: "ACCE", libelle: "Accessoire" },
+  // Fournitures scolaires : utiliser la famille "Mixte" et la taille "TU"
+  { code: "ECRI", libelle: "Fournitures scolaires – Écriture" },   // stylos, crayons, feutres, gommes...
+  { code: "PAPE", libelle: "Fournitures scolaires – Papeterie" }   // cahiers, feuilles, classeurs...
 ];
 
 // Les tailles sont rangées par groupes (affichés avec <optgroup>)
