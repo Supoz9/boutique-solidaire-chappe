@@ -114,7 +114,7 @@ main {
   bottom: 0;
   height: var(--hauteur-navigation);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);   /* 4 boutons de même largeur */
+  grid-template-columns: repeat(5, 1fr);   /* 5 boutons de même largeur */
   background: #fff;
   border-top: 1px solid var(--couleur-bordure);
   box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.06);
@@ -127,7 +127,7 @@ main {
   border: none;
   background: none;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   color: var(--couleur-texte-doux);
   display: flex;
   flex-direction: column;
@@ -566,6 +566,108 @@ label.element-liste {
 /* ---------- 13. ZONE D'IMPRESSION : cachée à l'écran ---------- */
 #zone-impression {
   display: none;
+}
+
+
+
+/* ---------- 13 bis. CODE PIN, SAUVEGARDES ET RAPPEL ---------- */
+
+/* Tant que l'appli est verrouillée, on cache tout sauf l'écran du code PIN */
+body.verrouille > *:not(#ecran-pin) {
+  display: none !important;
+}
+
+body:not(.verrouille) .ecran-pin {
+  display: none;
+}
+
+.ecran-pin {
+  position: fixed;
+  inset: 0;                          /* occupe tout l'écran */
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--couleur-principale);
+}
+
+.carte-pin {
+  width: 100%;
+  max-width: 380px;
+  text-align: center;
+}
+
+.carte-pin h1 {
+  margin: 0 0 8px;
+  font-size: 1.4rem;
+  color: var(--couleur-principale);
+}
+
+/* Champ de saisie d'un code : même allure que les listes déroulantes */
+.champ-pin {
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  font: inherit;
+  border: 2px solid var(--couleur-bordure);
+  border-radius: var(--rayon);
+  background: #fff;
+}
+
+.champ-pin-geant {
+  font-size: 1.8rem;
+  text-align: center;
+  letter-spacing: 0.4em;
+  margin: 6px 0;
+}
+
+#form-pin .btn {
+  margin-top: 16px;
+}
+
+.pin-erreur {
+  min-height: 1.4em;
+  color: var(--couleur-erreur);
+  font-weight: 600;
+}
+
+/* Texte lu par les lecteurs d'écran mais invisible à l'écran */
+.visuellement-cache {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.encadre-info {
+  border-left: 6px solid var(--couleur-entree);
+}
+
+.encadre-info p {
+  margin: 0 0 8px;
+}
+
+/* Bandeau orange sous l'en-tête : "pensez à sauvegarder" */
+.rappel-sauvegarde {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  background: #fff3e0;
+  border-bottom: 2px solid var(--couleur-alerte);
+  font-weight: 600;
+}
+
+.rappel-sauvegarde[hidden] {
+  display: none;
+}
+
+.rappel-sauvegarde .btn {
+  min-height: 44px;
 }
 
 
