@@ -24,7 +24,7 @@ service cloud.firestore {
     // Pour ajouter un compte : ["compte1@gmail.com", "compte2@gmail.com"]
     function estMembreEquipe() {
       return request.auth != null
-        && request.auth.token.email in ["ADRESSE_DE_LA_BOUTIQUE@gmail.com"];
+        && request.auth.token.email in ["boutiquesolidaire.claudechappe@gmail.com"];
     }
 
     function statutValide(statut) {
