@@ -6,6 +6,7 @@
    Plan du fichier :
      1. Listes de référence (familles, catégories, tailles...)
      2. Stockage local (localStorage)
+     2 bis. Base en ligne partagée (Firebase Firestore)
      3. Fonctions utiles (dates, sécurité, messages)
      4. Logique métier (ajout d'article, don, retour en stock)
      5. Navigation entre les onglets
@@ -14,7 +15,8 @@
      8. Onglet 3 : stock actuel
      9. Onglet 4 : historique, bilans, exports CSV
     10. Onglet 5 : sauvegardes (exporter / importer)
-    11. Code PIN à l'ouverture
+    11. Code PIN à l'ouverture (mode local)
+    11 bis. Connexion au compte de l'équipe (mode en ligne)
     12. Démarrage de l'application
 
    RGPD : AUCUNE donnée personnelle (nom, prénom, classe) n'est
@@ -136,13 +138,216 @@ function sauvegarderTable(cle, donnees) {
   }
 }
 
-// Les deux tables de l'application, chargées au démarrage
-let stock = chargerTable(CLE_STOCK);            // articles enregistrés
-let historique = chargerTable(CLE_HISTORIQUE);  // journal des mouvements
+/* ------------------------------------------------------------
+   DEUX MODES DE FONCTIONNEMENT
+   - Mode LOCAL     : la configuration Firebase est vide (fichier
+                      firebase-config.js). Les données restent dans
+                      l'appareil, comme dans les premières versions.
+   - Mode EN LIGNE  : la configuration est remplie. Les données sont
+                      dans la base Firebase, partagée par tous les
+                      téléphones et tablettes de l'équipe.
+   ------------------------------------------------------------ */
+const MODE_EN_LIGNE = typeof FIREBASE_CONFIG === "object" && FIREBASE_CONFIG !== null
+  && Boolean(FIREBASE_CONFIG.apiKey);
+
+// Les deux tables de l'application.
+// Mode local : chargées tout de suite depuis l'appareil.
+// Mode en ligne : remplies par Firebase après la connexion (voir partie 2 bis).
+let stock = MODE_EN_LIGNE ? [] : chargerTable(CLE_STOCK);            // articles enregistrés
+let historique = MODE_EN_LIGNE ? [] : chargerTable(CLE_HISTORIQUE);  // journal des mouvements
 
 function enregistrerTout() {
   sauvegarderTable(CLE_STOCK, stock);
   sauvegarderTable(CLE_HISTORIQUE, historique);
+}
+
+/**
+ * Applique dans nos tables (en mémoire) des articles nouveaux ou modifiés
+ * et de nouveaux mouvements, puis enregistre dans l'appareil en mode local.
+ * (En mode en ligne, la base Firebase est déjà à jour : on met juste à jour
+ * l'affichage sans attendre son retour.)
+ */
+function appliquerLocalement(articles, mouvements) {
+  articles.forEach(function (article) {
+    const position = stock.findIndex(function (a) { return a.id_unique === article.id_unique; });
+    if (position >= 0) {
+      stock[position] = article;        // article existant : on le remplace
+    } else {
+      stock.push(article);              // nouvel article : on l'ajoute à la fin
+    }
+  });
+  mouvements.forEach(function (mouvement) {
+    const dejaLa = historique.some(function (m) { return m.id_mvt === mouvement.id_mvt; });
+    if (!dejaLa) {
+      historique.push(mouvement);
+    }
+  });
+  if (!MODE_EN_LIGNE) {
+    enregistrerTout();
+  }
+}
+
+
+/* ============================================================
+   2 bis. BASE EN LIGNE PARTAGÉE (Firebase Firestore)
+   ------------------------------------------------------------
+   Firestore range les données en "collections" de "documents"
+   (un document ≈ un objet JavaScript) :
+     - articles   : un document par article, nommé par son id_unique
+     - mouvements : un document par mouvement, nommé par son id_mvt
+     - compteurs  : le dernier numéro utilisé pour chaque préfixe
+                    (ex. "H-VEST-L" -> 12), pour que deux appareils
+                    ne créent jamais le même identifiant
+   "onSnapshot" = Firebase nous PRÉVIENT à chaque changement, même
+   s'il vient d'un autre appareil : l'écran se met à jour tout seul.
+   Les règles de sécurité (fichier firestore.rules) refusent tout
+   accès sans connexion et interdisent d'effacer le journal.
+   ============================================================ */
+
+let db = null;     // la base Firestore
+let auth = null;   // le service de connexion
+
+// Fonctions qui arrêtent l'écoute des changements (renvoyées par onSnapshot)
+let arreterEcouteArticles = null;
+let arreterEcouteMouvements = null;
+
+// Vrai quand nos tables contiennent les données à jour du SERVEUR
+// (et pas seulement la copie gardée dans l'appareil)
+const donneesRecues = { articles: false, mouvements: false };
+const donneesDuServeur = { articles: false, mouvements: false };
+
+function refArticle(idUnique) {
+  return db.collection("articles").doc(idUnique);
+}
+
+function refMouvement(idMvt) {
+  return db.collection("mouvements").doc(idMvt);
+}
+
+/**
+ * Démarre Firebase avec la configuration de firebase-config.js.
+ */
+function demarrerFirebase() {
+  firebase.initializeApp(FIREBASE_CONFIG);
+  auth = firebase.auth();
+  db = firebase.firestore();
+  // Garde une copie des données dans l'appareil : l'appli s'ouvre plus vite
+  // et le stock reste consultable si le Wi-Fi coupe un instant.
+  db.enablePersistence({ synchronizeTabs: true }).catch(function (erreur) {
+    console.warn("Copie hors connexion indisponible sur ce navigateur", erreur);
+  });
+}
+
+/**
+ * Commence à écouter les collections "articles" et "mouvements".
+ */
+function ecouterBase() {
+  arreterEcoute();
+  arreterEcouteArticles = db.collection("articles").onSnapshot(function (resultat) {
+    stock = resultat.docs.map(function (doc) { return doc.data(); });
+    // Ordre d'arrivée dans la boutique : par date d'entrée, puis par identifiant
+    stock.sort(function (a, b) {
+      return (a.date_entree + a.id_unique).localeCompare(b.date_entree + b.id_unique);
+    });
+    donneesRecues.articles = true;
+    donneesDuServeur.articles = donneesDuServeur.articles || !resultat.metadata.fromCache;
+    quandDonneesChangent();
+  }, erreurLectureBase);
+
+  arreterEcouteMouvements = db.collection("mouvements").onSnapshot(function (resultat) {
+    historique = resultat.docs.map(function (doc) { return doc.data(); });
+    // Ordre chronologique (l'horodatage ISO se trie comme du texte)
+    historique.sort(function (a, b) {
+      return a.horodatage.localeCompare(b.horodatage);
+    });
+    donneesRecues.mouvements = true;
+    donneesDuServeur.mouvements = donneesDuServeur.mouvements || !resultat.metadata.fromCache;
+    quandDonneesChangent();
+  }, erreurLectureBase);
+}
+
+function arreterEcoute() {
+  if (arreterEcouteArticles) {
+    arreterEcouteArticles();
+  }
+  if (arreterEcouteMouvements) {
+    arreterEcouteMouvements();
+  }
+  arreterEcouteArticles = null;
+  arreterEcouteMouvements = null;
+  donneesRecues.articles = donneesRecues.mouvements = false;
+  donneesDuServeur.articles = donneesDuServeur.mouvements = false;
+}
+
+/**
+ * Appelée à chaque changement dans la base (venant de cet appareil ou d'un autre).
+ */
+function quandDonneesChangent() {
+  if (!donneesRecues.articles || !donneesRecues.mouvements) {
+    return;                                  // on attend d'avoir les deux tables
+  }
+  if (document.body.classList.contains("verrouille")) {
+    deverrouiller();                         // premier chargement : on ouvre l'appli
+  } else {
+    rafraichirTout();
+  }
+}
+
+/**
+ * La base refuse la lecture : le plus souvent, le compte n'est pas autorisé
+ * dans les règles de sécurité.
+ */
+function erreurLectureBase(erreur) {
+  console.error(erreur);
+  const message = erreur && erreur.code === "permission-denied"
+    ? "⛔ Ce compte n'a pas accès à la base de la boutique."
+    : "❌ Lecture de la base impossible : " + erreur.message;
+  auth.signOut();
+  $("connexion-erreur").textContent = message;
+}
+
+/**
+ * Traduit une erreur Firebase en message compréhensible.
+ */
+function messageErreurBase(erreur) {
+  console.error(erreur);
+  const code = erreur && erreur.code;
+  if (!navigator.onLine || code === "unavailable" || code === "deadline-exceeded") {
+    return "📡 Pas de connexion Internet : rien n'a été enregistré. Réessayez.";
+  }
+  if (code === "permission-denied") {
+    return "⛔ La base en ligne a refusé l'enregistrement.";
+  }
+  return "❌ Enregistrement impossible : " + (erreur && erreur.message ? erreur.message : erreur);
+}
+
+/**
+ * Les enregistrements en ligne passent par des "transactions" : Firebase
+ * vérifie sur le serveur que personne n'a modifié l'article entre-temps.
+ * Il faut donc être connecté à Internet.
+ * @returns {boolean} true si on peut enregistrer
+ */
+function verifierConnexionInternet() {
+  if (MODE_EN_LIGNE && !navigator.onLine) {
+    afficherMessage("📡 Pas de connexion Internet : impossible d'enregistrer pour le moment.", "erreur");
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Pastille sous le titre : en ligne ou hors connexion.
+ */
+function afficherEtatConnexion() {
+  const pastille = $("etat-connexion");
+  pastille.hidden = false;
+  if (navigator.onLine) {
+    pastille.textContent = "🟢 En ligne · stock partagé";
+    pastille.classList.remove("hors-ligne");
+  } else {
+    pastille.textContent = "📡 Hors connexion · consultation seulement";
+    pastille.classList.add("hors-ligne");
+  }
 }
 
 
@@ -321,34 +526,41 @@ function trouverArticle(idUnique) {
 }
 
 /**
- * Génère l'identifiant unique d'un nouvel article.
+ * Identifiant unique d'un article.
  * Format : [FAMILLE]-[CATEGORIE]-[TAILLE]-[NUMERO]   ex : H-VEST-L-001
- * Le numéro est le plus grand numéro déjà utilisé pour ce préfixe, + 1.
+ * Le préfixe est "H-VEST-L" ; le numéro est le plus grand numéro déjà
+ * utilisé pour ce préfixe, + 1.
  * Un article "supprimé" reste dans la table (avec le statut SUPPRIME) :
  * son numéro n'est donc jamais réutilisé.
+ *
+ * numeroMaxLocal : le plus grand numéro utilisé dans NOS tables.
  */
-function genererIdUnique(codeFamille, codeCategorie, taille) {
-  const prefixe = codeFamille + "-" + codeCategorie + "-" + taille + "-";
+function numeroMaxLocal(prefixe) {
   let numeroMax = 0;
-
   stock.forEach(function (article) {
-    if (article.id_unique.startsWith(prefixe)) {
-      const numero = parseInt(article.id_unique.slice(prefixe.length), 10);
+    if (article.id_unique.startsWith(prefixe + "-")) {
+      const numero = parseInt(article.id_unique.slice(prefixe.length + 1), 10);
       if (numero > numeroMax) {
         numeroMax = numero;
       }
     }
   });
-
-  // padStart(3, "0") : 1 -> "001", 12 -> "012"
-  return prefixe + String(numeroMax + 1).padStart(3, "0");
+  return numeroMax;
 }
 
 /**
- * Ajoute une ligne dans le journal des mouvements (historique).
+ * Construit l'identifiant à partir du préfixe et du numéro.
+ * padStart(3, "0") : 1 -> "001", 12 -> "012"
+ */
+function construireIdUnique(prefixe, numero) {
+  return prefixe + "-" + String(numero).padStart(3, "0");
+}
+
+/**
+ * Prépare une ligne du journal des mouvements (historique).
  * Le journal est IMMUABLE : on ne fait qu'ajouter, jamais modifier ni supprimer.
  */
-function enregistrerMouvement(typeMvt, article) {
+function creerMouvement(typeMvt, article) {
   const maintenant = new Date();
   const mouvement = {
     // identifiant unique : "MVT-" + date en base 36 + 4 caractères aléatoires
@@ -362,19 +574,38 @@ function enregistrerMouvement(typeMvt, article) {
     usage: article.usage,
     annee_scolaire: calculerAnneeScolaire(maintenant)
   };
-  historique.push(mouvement);
+  return mouvement;
 }
 
 /**
- * Crée un nouvel article EN_STOCK et enregistre le mouvement ENTREE.
- * @returns {object} l'article créé
+ * Prépare "quantite" nouveaux articles identiques (et leurs mouvements ENTREE),
+ * numérotés à partir de "premierNumero".
  */
-function ajouterArticle(codeFamille, codeCategorie, taille, usage) {
+function preparerNouveauxArticles(prefixe, premierNumero, quantite, modele) {
+  const articles = [];
+  const mouvements = [];
+  for (let i = 0; i < quantite; i++) {
+    // Object.assign : copie du modèle + l'identifiant propre à cet article
+    const article = Object.assign({ id_unique: construireIdUnique(prefixe, premierNumero + i) }, modele);
+    articles.push(article);
+    mouvements.push(creerMouvement(MVT_ENTREE, article));
+  }
+  return { articles: articles, mouvements: mouvements };
+}
+
+/**
+ * Crée un ou plusieurs articles EN_STOCK et les mouvements ENTREE.
+ * "async" : en mode en ligne, il faut ATTENDRE la réponse du serveur
+ * (on écrit "await ajouterArticles(...)").
+ * @returns {Promise<object[]|null>} les articles créés, ou null en cas d'échec
+ */
+async function ajouterArticles(codeFamille, codeCategorie, taille, usage, quantite) {
   const famille = FAMILLES.find(function (f) { return f.code === codeFamille; });
   const categorie = CATEGORIES.find(function (c) { return c.code === codeCategorie; });
+  const prefixe = codeFamille + "-" + codeCategorie + "-" + taille;
 
-  const article = {
-    id_unique: genererIdUnique(codeFamille, codeCategorie, taille),
+  // Les informations communes à tous les articles créés
+  const modele = {
     famille: famille.libelle,
     categorie: categorie.libelle,
     taille: taille,
@@ -383,24 +614,108 @@ function ajouterArticle(codeFamille, codeCategorie, taille, usage) {
     statut: STATUT_EN_STOCK
   };
 
-  stock.push(article);
-  enregistrerMouvement(MVT_ENTREE, article);
-  return article;
+  // --- Mode local : simple ---
+  if (!MODE_EN_LIGNE) {
+    const nouveaux = preparerNouveauxArticles(prefixe, numeroMaxLocal(prefixe) + 1, quantite, modele);
+    appliquerLocalement(nouveaux.articles, nouveaux.mouvements);
+    return nouveaux.articles;
+  }
+
+  // --- Mode en ligne : transaction ---
+  // Si deux appareils ajoutent en même temps une "Veste Homme L", Firebase
+  // recommence automatiquement la transaction de l'un des deux : chaque
+  // article garde un numéro différent.
+  try {
+    const nouveaux = await db.runTransaction(async function (transaction) {
+      const refCompteur = db.collection("compteurs").doc(prefixe);
+      const compteur = await transaction.get(refCompteur);
+      const dernier = Math.max(compteur.exists ? compteur.data().dernier : 0, numeroMaxLocal(prefixe));
+      const resultat = preparerNouveauxArticles(prefixe, dernier + 1, quantite, modele);
+
+      // Sécurité supplémentaire : aucun de ces identifiants ne doit déjà exister
+      for (const article of resultat.articles) {
+        const existant = await transaction.get(refArticle(article.id_unique));
+        if (existant.exists) {
+          throw new Error("l'identifiant " + article.id_unique + " existe déjà, réessayez");
+        }
+      }
+
+      resultat.articles.forEach(function (article) {
+        transaction.set(refArticle(article.id_unique), article);
+      });
+      resultat.mouvements.forEach(function (mouvement) {
+        transaction.set(refMouvement(mouvement.id_mvt), mouvement);
+      });
+      transaction.set(refCompteur, { dernier: dernier + quantite });
+      return resultat;
+    });
+    appliquerLocalement(nouveaux.articles, nouveaux.mouvements);
+    return nouveaux.articles;
+  } catch (erreur) {
+    afficherMessage(messageErreurBase(erreur), "erreur");
+    return null;
+  }
+}
+
+/**
+ * Change le statut d'un article et ajoute le mouvement correspondant au journal.
+ * Utilisée pour le don, la suppression et le retour en stock.
+ * @param {string} idUnique
+ * @param {string} nouveauStatut - STATUT_DONNE, STATUT_SUPPRIME ou STATUT_EN_STOCK
+ * @param {string} typeMvt - MVT_SORTIE, MVT_SUPPRESSION ou MVT_ENTREE
+ * @param {function} estAutorise - reçoit le statut actuel, renvoie true si le changement est permis
+ * @returns {Promise<boolean>} true si le changement a été enregistré
+ */
+async function changerStatut(idUnique, nouveauStatut, typeMvt, estAutorise) {
+  // --- Mode local ---
+  if (!MODE_EN_LIGNE) {
+    const article = trouverArticle(idUnique);
+    if (!article || !estAutorise(article.statut)) {
+      return false;
+    }
+    const modifie = Object.assign({}, article, { statut: nouveauStatut });
+    appliquerLocalement([modifie], [creerMouvement(typeMvt, modifie)]);
+    return true;
+  }
+
+  // --- Mode en ligne : transaction ---
+  // On relit l'article SUR LE SERVEUR : s'il vient d'être donné depuis un autre
+  // téléphone, on ne compte pas le don deux fois.
+  if (!verifierConnexionInternet()) {
+    return false;
+  }
+  try {
+    const resultat = await db.runTransaction(async function (transaction) {
+      const doc = await transaction.get(refArticle(idUnique));
+      if (!doc.exists || !estAutorise(doc.data().statut)) {
+        return null;                           // rien à faire
+      }
+      const modifie = Object.assign({}, doc.data(), { statut: nouveauStatut });
+      const mouvement = creerMouvement(typeMvt, modifie);
+      transaction.update(refArticle(idUnique), { statut: nouveauStatut });
+      transaction.set(refMouvement(mouvement.id_mvt), mouvement);
+      return { article: modifie, mouvement: mouvement };
+    });
+    if (!resultat) {
+      afficherMessage("⚠️ Cet article vient d'être modifié sur un autre appareil.", "alerte");
+      return false;
+    }
+    appliquerLocalement([resultat.article], [resultat.mouvement]);
+    return true;
+  } catch (erreur) {
+    afficherMessage(messageErreurBase(erreur), "erreur");
+    return false;
+  }
 }
 
 /**
  * Enregistre la SORTIE d'un article (don à un élève).
- * @returns {boolean} true si le don a été enregistré
+ * @returns {Promise<boolean>} true si le don a été enregistré
  */
 function donnerArticle(idUnique) {
-  const article = trouverArticle(idUnique);
-  if (!article || article.statut === STATUT_DONNE) {
-    return false;
-  }
-  article.statut = STATUT_DONNE;
-  enregistrerMouvement(MVT_SORTIE, article);
-  enregistrerTout();
-  return true;
+  return changerStatut(idUnique, STATUT_DONNE, MVT_SORTIE, function (statut) {
+    return statut !== STATUT_DONNE;
+  });
 }
 
 /**
@@ -410,32 +725,23 @@ function donnerArticle(idUnique) {
  *  - le mouvement est SUPPRESSION : il n'est pas compté dans les dons (bilan E3D).
  * L'article n'est pas effacé de la table : le journal garde sa trace
  * et on peut encore le remettre en stock en scannant son QR code.
- * @returns {boolean} true si la suppression a été enregistrée
+ * @returns {Promise<boolean>} true si la suppression a été enregistrée
  */
 function supprimerArticle(idUnique) {
-  const article = trouverArticle(idUnique);
-  if (!article || article.statut !== STATUT_EN_STOCK) {
-    return false;
-  }
-  article.statut = STATUT_SUPPRIME;
-  enregistrerMouvement(MVT_SUPPRESSION, article);
-  enregistrerTout();
-  return true;
+  return changerStatut(idUnique, STATUT_SUPPRIME, MVT_SUPPRESSION, function (statut) {
+    return statut === STATUT_EN_STOCK;
+  });
 }
 
 /**
  * Remet en stock un article déjà donné ou supprimé (retour, erreur de manipulation...).
  * Le journal garde la trace : on ajoute un mouvement ENTREE.
+ * @returns {Promise<boolean>}
  */
 function remettreEnStock(idUnique) {
-  const article = trouverArticle(idUnique);
-  if (!article || article.statut === STATUT_EN_STOCK) {
-    return false;
-  }
-  article.statut = STATUT_EN_STOCK;
-  enregistrerMouvement(MVT_ENTREE, article);
-  enregistrerTout();
-  return true;
+  return changerStatut(idUnique, STATUT_EN_STOCK, MVT_ENTREE, function (statut) {
+    return statut !== STATUT_EN_STOCK;
+  });
 }
 
 /**
@@ -644,7 +950,7 @@ function afficherFicheScan(code) {
  * Gère les clics sur les boutons de la fiche de scan.
  * (Un seul écouteur sur la zone : c'est la "délégation d'événements".)
  */
-function clicFicheScan(evenement) {
+async function clicFicheScan(evenement) {
   const bouton = evenement.target.closest("button[data-action]");
   if (!bouton) {
     return;
@@ -652,19 +958,22 @@ function clicFicheScan(evenement) {
   const code = $("resultat-scan").dataset.code;
   const action = bouton.dataset.action;
 
+  // On désactive le bouton pendant l'enregistrement : pas de double appui
+  bouton.disabled = true;
   if (action === "donner") {
-    if (donnerArticle(code)) {
+    if (await donnerArticle(code)) {
       afficherMessage("🎁 Don enregistré : " + code, "succes");
       afficherConfirmationScan("✅ Sortie enregistrée", code);
     }
   } else if (action === "retour") {
-    if (remettreEnStock(code)) {
+    if (await remettreEnStock(code)) {
       afficherMessage("↩️ Article remis en stock : " + code, "succes");
       afficherConfirmationScan("↩️ Retour en stock enregistré", code);
     }
   } else if (action === "reprendre") {
     reprendreScan();
   }
+  bouton.disabled = false;
 }
 
 function afficherConfirmationScan(titre, code) {
@@ -683,7 +992,7 @@ function afficherConfirmationScan(titre, code) {
 // Identifiants des articles cochés pour l'impression (un "Set" = ensemble sans doublon)
 const etiquettesSelectionnees = new Set();
 
-function soumettreFormulaireAjout(evenement) {
+async function soumettreFormulaireAjout(evenement) {
   evenement.preventDefault();   // empêche le rechargement de la page
 
   const codeFamille = $("champ-famille").value;
@@ -697,14 +1006,21 @@ function soumettreFormulaireAjout(evenement) {
     return;
   }
 
-  // Création du ou des articles
-  const nouveaux = [];
-  for (let i = 0; i < quantite; i++) {
-    const article = ajouterArticle(codeFamille, codeCategorie, taille, usage);
-    nouveaux.push(article);
-    etiquettesSelectionnees.add(article.id_unique);   // coché d'office pour l'impression
+  if (!verifierConnexionInternet()) {
+    return;
   }
-  enregistrerTout();
+
+  // Création du ou des articles (bouton désactivé pendant l'enregistrement)
+  const boutonValider = $("form-ajout").querySelector("button[type=submit]");
+  boutonValider.disabled = true;
+  const nouveaux = await ajouterArticles(codeFamille, codeCategorie, taille, usage, quantite);
+  boutonValider.disabled = false;
+  if (!nouveaux) {
+    return;                    // échec : le message d'erreur est déjà affiché
+  }
+  nouveaux.forEach(function (article) {
+    etiquettesSelectionnees.add(article.id_unique);   // coché d'office pour l'impression
+  });
 
   // Affichage des QR codes créés
   const zone = $("resultat-ajout");
@@ -932,7 +1248,7 @@ function afficherStock() {
  *  - "Supprimer" (retrait à la main, sans scan)
  *  - "Marquer comme donné" (bouton de secours si la caméra n'est pas utilisée)
  */
-function clicListeStock(evenement) {
+async function clicListeStock(evenement) {
   // Bouton "Imprimer l'étiquette" (étiquette perdue, abîmée ou jamais imprimée)
   const boutonEtiquette = evenement.target.closest("button[data-etiquette]");
   if (boutonEtiquette) {
@@ -950,7 +1266,7 @@ function clicListeStock(evenement) {
     if (!ok) {
       return;
     }
-    if (supprimerArticle(idSuppr)) {
+    if (await supprimerArticle(idSuppr)) {
       afficherMessage("🗑️ Article supprimé du stock : " + idSuppr, "succes");
       rafraichirTout();
     }
@@ -965,7 +1281,7 @@ function clicListeStock(evenement) {
   if (!confirm("Confirmer le don de l'article " + id + " ?")) {
     return;
   }
-  if (donnerArticle(id)) {
+  if (await donnerArticle(id)) {
     afficherMessage("🎁 Don enregistré : " + id, "succes");
     rafraichirTout();
   }
@@ -1276,6 +1592,8 @@ function afficherInfoSauvegarde() {
   $("rappel-texte").textContent = jours === null
     ? "⚠️ Aucune sauvegarde des données n'a été faite."
     : "⚠️ Pas de sauvegarde depuis " + jours + " jours.";
+
+  afficherBlocEnvoiLocal();
 }
 
 /**
@@ -1292,6 +1610,155 @@ function garderChamps(objet, champsAutorises) {
     propre[champ] = String(objet[champ] === undefined || objet[champ] === null ? "" : objet[champ]);
   });
   return propre;
+}
+
+/* ------------------------------------------------------------
+   IMPORT EN MODE EN LIGNE : "FUSION"
+   La base en ligne est partagée : on n'y remplace et n'y efface
+   JAMAIS rien. On AJOUTE seulement les articles et les mouvements
+   qui n'y sont pas encore. Un article déjà présent dans la base
+   garde son statut actuel (la base est plus récente qu'un fichier).
+   Refaire le même import ne crée donc aucun doublon.
+   ------------------------------------------------------------ */
+
+// Un identifiant ne doit contenir que des lettres, chiffres, tirets et "_"
+// (le caractère "/" est interdit dans un nom de document Firebase)
+function identifiantValide(id) {
+  return /^[A-Za-z0-9_-]{1,100}$/.test(id);
+}
+
+/**
+ * Calcule ce qui manque dans la base en ligne.
+ * @returns {{articles: object[], mouvements: object[]}}
+ */
+function elementsAbsentsDeLaBase(articles, mouvements) {
+  const idsArticles = new Set(stock.map(function (a) { return a.id_unique; }));
+  const idsMouvements = new Set(historique.map(function (m) { return m.id_mvt; }));
+  return {
+    articles: articles.filter(function (a) {
+      return identifiantValide(a.id_unique) && !idsArticles.has(a.id_unique);
+    }),
+    mouvements: mouvements.filter(function (m) {
+      return identifiantValide(m.id_mvt) && !idsMouvements.has(m.id_mvt);
+    })
+  };
+}
+
+/**
+ * Ajoute dans la base en ligne les articles et mouvements absents.
+ * Les écritures sont regroupées par paquets ("batch") de 400 maximum
+ * (Firebase en accepte 500 par paquet).
+ * @returns {Promise<object|null>} ce qui a été ajouté, ou null en cas d'échec
+ */
+async function fusionnerDansLaBase(articles, mouvements) {
+  if (!verifierConnexionInternet()) {
+    return null;
+  }
+  // Il faut connaître le contenu RÉEL du serveur pour savoir ce qui manque
+  if (!donneesDuServeur.articles || !donneesDuServeur.mouvements) {
+    afficherMessage("⏳ La base en ligne n'est pas encore chargée. Réessayez dans quelques secondes.", "alerte");
+    return null;
+  }
+
+  const absents = elementsAbsentsDeLaBase(articles, mouvements);
+  const ecritures = [];
+  absents.articles.forEach(function (a) {
+    ecritures.push({ ref: refArticle(a.id_unique), donnees: a });
+  });
+  absents.mouvements.forEach(function (m) {
+    ecritures.push({ ref: refMouvement(m.id_mvt), donnees: m });
+  });
+
+  try {
+    for (let debut = 0; debut < ecritures.length; debut += 400) {
+      const paquet = db.batch();
+      ecritures.slice(debut, debut + 400).forEach(function (e) {
+        paquet.set(e.ref, e.donnees);
+      });
+      await paquet.commit();
+    }
+  } catch (erreur) {
+    afficherMessage(messageErreurBase(erreur), "erreur");
+    return null;
+  }
+  appliquerLocalement(absents.articles, absents.mouvements);
+  return absents;
+}
+
+/**
+ * Import d'un fichier de sauvegarde en mode en ligne.
+ */
+async function importerDansLaBase(articles, mouvements, texteDate) {
+  const absents = elementsAbsentsDeLaBase(articles, mouvements);
+  if (absents.articles.length === 0 && absents.mouvements.length === 0) {
+    afficherMessage("✅ Tout le contenu de ce fichier est déjà dans la base en ligne.", "succes");
+    return;
+  }
+  const ok = confirm("Ajouter cette sauvegarde à la base en ligne ?\n\n"
+    + "Fichier du " + texteDate + " :\n"
+    + articles.length + " article(s) et " + mouvements.length + " mouvement(s).\n\n"
+    + "Absents de la base en ligne, donc à ajouter :\n"
+    + absents.articles.length + " article(s) et " + absents.mouvements.length + " mouvement(s).\n\n"
+    + "Rien ne sera effacé ni remplacé dans la base en ligne.");
+  if (!ok) {
+    afficherMessage("Import annulé : rien n'a été modifié.", "");
+    return;
+  }
+  const ajoutes = await fusionnerDansLaBase(articles, mouvements);
+  if (ajoutes) {
+    rafraichirTout();
+    afficherMessage("✅ Ajoutés à la base : " + ajoutes.articles.length + " article(s), "
+      + ajoutes.mouvements.length + " mouvement(s)", "succes");
+  }
+}
+
+/**
+ * Données restées dans CET appareil (enregistrées avant le passage en ligne).
+ */
+function donneesDeLAppareil() {
+  return {
+    articles: chargerTable(CLE_STOCK).map(function (a) { return garderChamps(a, CHAMPS_ARTICLE); }),
+    mouvements: chargerTable(CLE_HISTORIQUE).map(function (m) { return garderChamps(m, CHAMPS_MOUVEMENT); })
+  };
+}
+
+/**
+ * Onglet Sauvegarde, mode en ligne : propose d'envoyer dans la base les
+ * données de l'appareil qui n'y sont pas encore.
+ */
+function afficherBlocEnvoiLocal() {
+  const bloc = $("bloc-envoi-local");
+  if (!MODE_EN_LIGNE || !donneesDuServeur.articles || !donneesDuServeur.mouvements) {
+    bloc.hidden = true;
+    return;
+  }
+  const locales = donneesDeLAppareil();
+  const absents = elementsAbsentsDeLaBase(locales.articles, locales.mouvements);
+  bloc.hidden = absents.articles.length === 0 && absents.mouvements.length === 0;
+  $("texte-envoi-local").textContent = "Cet appareil contient des données enregistrées avant le "
+    + "passage en ligne : " + locales.articles.length + " article(s) et "
+    + locales.mouvements.length + " mouvement(s). Parmi elles, "
+    + absents.articles.length + " article(s) et " + absents.mouvements.length
+    + " mouvement(s) ne sont pas encore dans la base en ligne.";
+}
+
+async function envoyerDonneesLocales() {
+  const locales = donneesDeLAppareil();
+  const absents = elementsAbsentsDeLaBase(locales.articles, locales.mouvements);
+  const ok = confirm("Envoyer dans la base en ligne :\n"
+    + absents.articles.length + " article(s) et " + absents.mouvements.length + " mouvement(s) ?\n\n"
+    + "Ils seront visibles par toute l'équipe. Rien n'est effacé.");
+  if (!ok) {
+    return;
+  }
+  $("btn-envoyer-local").disabled = true;
+  const ajoutes = await fusionnerDansLaBase(locales.articles, locales.mouvements);
+  $("btn-envoyer-local").disabled = false;
+  if (ajoutes) {
+    rafraichirTout();
+    afficherMessage("✅ Données envoyées : " + ajoutes.articles.length + " article(s), "
+      + ajoutes.mouvements.length + " mouvement(s)", "succes");
+  }
 }
 
 async function restaurerJson(evenement) {
@@ -1331,6 +1798,16 @@ async function restaurerJson(evenement) {
   const dateFichier = new Date(donnees.date_sauvegarde);
   const texteDate = isNaN(dateFichier) ? "date inconnue" : formaterDateHeure(donnees.date_sauvegarde);
 
+  // RGPD : on ne garde que les champs autorisés
+  const articlesPropres = donnees.stock.map(function (a) { return garderChamps(a, CHAMPS_ARTICLE); });
+  const mouvementsPropres = donnees.historique.map(function (m) { return garderChamps(m, CHAMPS_MOUVEMENT); });
+
+  // Mode en ligne : on AJOUTE ce qui manque, sans rien remplacer
+  if (MODE_EN_LIGNE) {
+    await importerDansLaBase(articlesPropres, mouvementsPropres, texteDate);
+    return;
+  }
+
   const ok = confirm("Importer cette sauvegarde ?\n\n"
     + "Fichier du " + texteDate + " :\n"
     + donnees.stock.length + " article(s) et " + donnees.historique.length + " mouvement(s).\n\n"
@@ -1350,8 +1827,8 @@ async function restaurerJson(evenement) {
     telechargerSauvegarde("avant-import");
   }
 
-  stock = donnees.stock.map(function (a) { return garderChamps(a, CHAMPS_ARTICLE); });
-  historique = donnees.historique.map(function (m) { return garderChamps(m, CHAMPS_MOUVEMENT); });
+  stock = articlesPropres;
+  historique = mouvementsPropres;
   enregistrerTout();
   etiquettesSelectionnees.clear();
   rafraichirTout();
@@ -1420,6 +1897,15 @@ function deverrouiller() {
   document.body.classList.remove("verrouille");
   $("ecran-pin").hidden = true;
   afficherOnglet("onglet-scan");
+}
+
+/**
+ * Cache l'application et réaffiche l'écran d'accueil (code PIN ou connexion).
+ */
+function verrouiller() {
+  arreterCamera();
+  document.body.classList.add("verrouille");
+  $("ecran-pin").hidden = false;
 }
 
 function soumettreDeverrouillage(evenement) {
@@ -1508,6 +1994,96 @@ function verifierReinitialisationPin() {
 
 
 /* ============================================================
+   11 bis. CONNEXION AU COMPTE DE L'ÉQUIPE (mode en ligne)
+   ------------------------------------------------------------
+   En mode en ligne, le code PIN est remplacé par une vraie
+   connexion Firebase (adresse e-mail + mot de passe de l'équipe).
+   Le mot de passe n'est JAMAIS enregistré par notre code :
+   c'est Firebase qui vérifie et mémorise la connexion sur
+   l'appareil. On ne se connecte donc qu'une fois par appareil.
+   ============================================================ */
+
+function afficherChargement(texte) {
+  $("chargement").textContent = texte;
+  $("chargement").hidden = false;
+  $("form-connexion").hidden = true;
+}
+
+function demarrerModeEnLigne() {
+  // On montre les éléments du mode en ligne, on cache ceux du mode local
+  $("form-deverrouiller").hidden = true;
+  $("bloc-pin").hidden = true;
+  $("info-local").hidden = true;
+  $("info-en-ligne").hidden = false;
+  $("bloc-compte").hidden = false;
+
+  // Les scripts Firebase n'ont pas pu être chargés (pas d'Internet ?)
+  if (typeof firebase === "undefined") {
+    afficherChargement("📡 Impossible de joindre la base en ligne. "
+      + "Vérifiez la connexion Internet puis rechargez la page.");
+    return;
+  }
+
+  afficherChargement("⏳ Chargement…");
+  demarrerFirebase();
+
+  afficherEtatConnexion();
+  window.addEventListener("online", afficherEtatConnexion);
+  window.addEventListener("offline", afficherEtatConnexion);
+
+  // Firebase appelle cette fonction au démarrage, puis à chaque connexion / déconnexion
+  auth.onAuthStateChanged(function (utilisateur) {
+    if (utilisateur) {
+      $("texte-compte").textContent = "Connecté avec : " + utilisateur.email;
+      afficherChargement("⏳ Chargement du stock…");
+      ecouterBase();                         // l'appli s'ouvre quand les données arrivent
+    } else {
+      arreterEcoute();
+      stock = [];
+      historique = [];
+      verrouiller();
+      $("chargement").hidden = true;
+      $("form-connexion").hidden = false;
+    }
+  });
+}
+
+async function soumettreConnexion(evenement) {
+  evenement.preventDefault();
+  const email = $("connexion-email").value.trim();
+  const motDePasse = $("connexion-mot-de-passe").value;
+  $("connexion-erreur").textContent = "";
+  $("btn-connexion").disabled = true;
+
+  try {
+    await auth.signInWithEmailAndPassword(email, motDePasse);
+    $("connexion-mot-de-passe").value = "";   // on ne garde pas le mot de passe à l'écran
+  } catch (erreur) {
+    console.error(erreur);
+    let message = "Connexion impossible : " + erreur.message;
+    if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found",
+      "auth/invalid-email", "auth/invalid-login-credentials"].includes(erreur.code)) {
+      message = "Adresse e-mail ou mot de passe incorrect.";
+    } else if (erreur.code === "auth/too-many-requests") {
+      message = "Trop d'essais. Patientez quelques minutes avant de réessayer.";
+    } else if (erreur.code === "auth/network-request-failed") {
+      message = "Pas de connexion Internet.";
+    }
+    $("connexion-erreur").textContent = message;
+    vibrer(200);
+  }
+  $("btn-connexion").disabled = false;
+}
+
+function deconnecter() {
+  if (confirm("Se déconnecter de cet appareil ?\n\n"
+    + "Il faudra retaper l'adresse e-mail et le mot de passe de l'équipe pour revenir.")) {
+    auth.signOut();
+  }
+}
+
+
+/* ============================================================
    12. DÉMARRAGE DE L'APPLICATION
    Grâce à "defer" dans index.html, ce code s'exécute quand
    toute la page HTML est construite.
@@ -1576,9 +2152,12 @@ function initialiser() {
   $("btn-rappel-sauvegarder").addEventListener("click", sauvegarderJson);
   $("input-restaurer").addEventListener("change", restaurerJson);
   $("form-pin").addEventListener("submit", soumettreChangementPin);
+  $("btn-envoyer-local").addEventListener("click", envoyerDonneesLocales);
+  $("btn-deconnexion").addEventListener("click", deconnecter);
 
-  // Écran du code PIN
+  // Écran du code PIN (mode local) et écran de connexion (mode en ligne)
   $("form-deverrouiller").addEventListener("submit", soumettreDeverrouillage);
+  $("form-connexion").addEventListener("submit", soumettreConnexion);
 
   // Après l'impression, on vide la zone d'impression
   window.addEventListener("afterprint", function () {
@@ -1590,9 +2169,15 @@ function initialiser() {
     navigator.storage.persist();
   }
 
-  // Premier affichage : l'écran du code PIN (l'appli s'ouvre après le bon code)
-  verifierReinitialisationPin();
-  preparerEcranPin();
+  // Premier affichage :
+  //  - mode en ligne : l'écran de connexion (ou directement l'appli si déjà connecté)
+  //  - mode local    : l'écran du code PIN (l'appli s'ouvre après le bon code)
+  if (MODE_EN_LIGNE) {
+    demarrerModeEnLigne();
+  } else {
+    verifierReinitialisationPin();
+    preparerEcranPin();
+  }
 }
 
 initialiser();
