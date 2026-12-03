@@ -64,13 +64,15 @@ const TAILLES = {
 
 const USAGES = ["Tenue de stage (PFMP)", "Quotidien"];
 
-// Les deux statuts possibles d'un article
+// Les statuts possibles d'un article
 const STATUT_EN_STOCK = "EN_STOCK";
 const STATUT_DONNE = "DONNE";
+const STATUT_SUPPRIME = "SUPPRIME";   // retiré à la main (abîmé, jeté, erreur de saisie...)
 
-// Les deux types de mouvements possibles dans l'historique
+// Les types de mouvements possibles dans l'historique
 const MVT_ENTREE = "ENTREE";
-const MVT_SORTIE = "SORTIE";
+const MVT_SORTIE = "SORTIE";          // un don à un élève
+const MVT_SUPPRESSION = "SUPPRESSION"; // un retrait à la main, qui n'est PAS un don
 
 // Nombre d'étiquettes sur une planche A4 (3 colonnes × 8 lignes)
 const ETIQUETTES_PAR_PAGE = 24;
@@ -318,7 +320,8 @@ function trouverArticle(idUnique) {
  * Génère l'identifiant unique d'un nouvel article.
  * Format : [FAMILLE]-[CATEGORIE]-[TAILLE]-[NUMERO]   ex : H-VEST-L-001
  * Le numéro est le plus grand numéro déjà utilisé pour ce préfixe, + 1.
- * Comme les articles ne sont jamais supprimés, un numéro n'est jamais réutilisé.
+ * Un article "supprimé" reste dans la table (avec le statut SUPPRIME) :
+ * son numéro n'est donc jamais réutilisé.
  */
 function genererIdUnique(codeFamille, codeCategorie, taille) {
   const prefixe = codeFamille + "-" + codeCategorie + "-" + taille + "-";
@@ -397,7 +400,27 @@ function donnerArticle(idUnique) {
 }
 
 /**
- * Remet en stock un article déjà donné (retour, erreur de manipulation...).
+ * Supprime un article du stock À LA MAIN (article abîmé, jeté, saisi par erreur...).
+ * Même logique que le don, mais :
+ *  - le statut devient SUPPRIME (et non DONNE),
+ *  - le mouvement est SUPPRESSION : il n'est pas compté dans les dons (bilan E3D).
+ * L'article n'est pas effacé de la table : le journal garde sa trace
+ * et on peut encore le remettre en stock en scannant son QR code.
+ * @returns {boolean} true si la suppression a été enregistrée
+ */
+function supprimerArticle(idUnique) {
+  const article = trouverArticle(idUnique);
+  if (!article || article.statut !== STATUT_EN_STOCK) {
+    return false;
+  }
+  article.statut = STATUT_SUPPRIME;
+  enregistrerMouvement(MVT_SUPPRESSION, article);
+  enregistrerTout();
+  return true;
+}
+
+/**
+ * Remet en stock un article déjà donné ou supprimé (retour, erreur de manipulation...).
  * Le journal garde la trace : on ajoute un mouvement ENTREE.
  */
 function remettreEnStock(idUnique) {
@@ -415,9 +438,12 @@ function remettreEnStock(idUnique) {
  * Construit le HTML d'une fiche descriptive d'article (utilisé par le scan).
  */
 function htmlDetailsArticle(article) {
-  const badge = article.statut === STATUT_DONNE
-    ? '<span class="badge badge-donne">DONNÉ</span>'
-    : '<span class="badge badge-stock">EN STOCK</span>';
+  let badge = '<span class="badge badge-stock">EN STOCK</span>';
+  if (article.statut === STATUT_DONNE) {
+    badge = '<span class="badge badge-donne">DONNÉ</span>';
+  } else if (article.statut === STATUT_SUPPRIME) {
+    badge = '<span class="badge badge-supprime">SUPPRIMÉ</span>';
+  }
 
   return '<p class="fiche-id">' + echapperHtml(article.id_unique) + "</p>"
     + "<dl>"
@@ -560,6 +586,7 @@ function reprendreScan() {
  *   A) code inconnu         -> erreur
  *   B) article EN_STOCK      -> gros bouton "Valider la SORTIE (Don)"
  *   C) article déjà DONNE    -> alerte + bouton "Remettre en stock"
+ *   D) article SUPPRIME      -> alerte + bouton "Remettre en stock"
  */
 function afficherFicheScan(code) {
   const zone = $("resultat-scan");
@@ -582,6 +609,15 @@ function afficherFicheScan(code) {
       + htmlDetailsArticle(article)
       + '<button type="button" class="btn btn-succes btn-geant" data-action="donner">✅ Valider la SORTIE (Don)</button>'
       + '<button type="button" class="btn btn-secondaire btn-geant" data-action="reprendre">Annuler</button>'
+      + "</div>";
+  } else if (article.statut === STATUT_SUPPRIME) {
+    // Cas D : article supprimé à la main (onglet Stock)
+    html = '<div class="carte fiche fiche-alerte">'
+      + '<p class="fiche-titre">⚠️ Article supprimé du stock</p>'
+      + "<p>Cet article a été <strong>supprimé à la main</strong>. S'il est finalement disponible, remettez-le en stock.</p>"
+      + htmlDetailsArticle(article)
+      + '<button type="button" class="btn btn-alerte btn-geant" data-action="retour">↩️ Remettre en stock</button>'
+      + '<button type="button" class="btn btn-secondaire btn-geant" data-action="reprendre">🔄 Scanner un autre article</button>'
       + "</div>";
   } else {
     // Cas C : article déjà donné
@@ -879,19 +915,40 @@ function afficherStock() {
       + '<div class="element-boutons">'
       + '<button type="button" class="btn btn-secondaire" data-etiquette="' + echapperHtml(a.id_unique) + '">🖨️ Imprimer l\'étiquette</button>'
       + '<button type="button" class="btn btn-succes" data-id="' + echapperHtml(a.id_unique) + '">🎁 Marquer comme donné</button>'
+      + '<button type="button" class="btn btn-danger" data-supprimer="' + echapperHtml(a.id_unique) + '">🗑️ Supprimer</button>'
       + "</div>"
       + "</li>";
   }).join("");
 }
 
 /**
- * Bouton de secours "Marquer comme donné" (si la caméra n'est pas utilisée).
+ * Gère les clics sur les boutons de la liste du stock :
+ *  - "Imprimer l'étiquette"
+ *  - "Supprimer" (retrait à la main, sans scan)
+ *  - "Marquer comme donné" (bouton de secours si la caméra n'est pas utilisée)
  */
 function clicListeStock(evenement) {
   // Bouton "Imprimer l'étiquette" (étiquette perdue, abîmée ou jamais imprimée)
   const boutonEtiquette = evenement.target.closest("button[data-etiquette]");
   if (boutonEtiquette) {
     imprimerEtiquettes([boutonEtiquette.dataset.etiquette]);
+    return;
+  }
+
+  // Bouton "Supprimer" : on demande TOUJOURS une confirmation avant
+  const boutonSupprimer = evenement.target.closest("button[data-supprimer]");
+  if (boutonSupprimer) {
+    const idSuppr = boutonSupprimer.dataset.supprimer;
+    const ok = confirm("Supprimer l'article " + idSuppr + " du stock ?\n\n"
+      + "À utiliser pour un article abîmé, perdu ou saisi par erreur.\n"
+      + "Ce ne sera PAS compté comme un don.");
+    if (!ok) {
+      return;
+    }
+    if (supprimerArticle(idSuppr)) {
+      afficherMessage("🗑️ Article supprimé du stock : " + idSuppr, "succes");
+      rafraichirTout();
+    }
     return;
   }
 
@@ -990,9 +1047,12 @@ function afficherHistorique() {
     return;
   }
   corps.innerHTML = [...mouvements].reverse().map(function (m) {
-    const badge = m.type_mvt === MVT_SORTIE
-      ? '<span class="badge badge-sortie">SORTIE</span>'
-      : '<span class="badge badge-entree">ENTRÉE</span>';
+    let badge = '<span class="badge badge-entree">ENTRÉE</span>';
+    if (m.type_mvt === MVT_SORTIE) {
+      badge = '<span class="badge badge-sortie">SORTIE</span>';
+    } else if (m.type_mvt === MVT_SUPPRESSION) {
+      badge = '<span class="badge badge-supprime">SUPPRIMÉ</span>';
+    }
     return "<tr>"
       + "<td>" + echapperHtml(formaterDateHeure(m.horodatage)) + "</td>"
       + "<td>" + badge + "</td>"
@@ -1117,11 +1177,11 @@ async function restaurerJson(evenement) {
     }
     const articlesValides = donnees.stock.every(function (a) {
       return a && typeof a.id_unique === "string"
-        && (a.statut === STATUT_EN_STOCK || a.statut === STATUT_DONNE);
+        && [STATUT_EN_STOCK, STATUT_DONNE, STATUT_SUPPRIME].includes(a.statut);
     });
     const mouvementsValides = donnees.historique.every(function (m) {
       return m && typeof m.id_unique === "string"
-        && (m.type_mvt === MVT_ENTREE || m.type_mvt === MVT_SORTIE);
+        && [MVT_ENTREE, MVT_SORTIE, MVT_SUPPRESSION].includes(m.type_mvt);
     });
     if (!articlesValides || !mouvementsValides) {
       throw new Error("contenu invalide");

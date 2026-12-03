@@ -202,6 +202,13 @@ main {
   color: #fff;
 }
 
+/* Bouton "Supprimer" : rouge, pour bien montrer que l'action retire l'article */
+.btn-danger {
+  background: #fff;
+  color: var(--couleur-erreur);
+  border-color: var(--couleur-erreur);
+}
+
 /* Bouton pleine largeur, très haut : idéal pour le pouce */
 .btn-geant {
   width: 100%;
@@ -339,6 +346,10 @@ select {
 
 .badge-sortie {
   background: var(--couleur-sortie);
+}
+
+.badge-supprime {
+  background: var(--couleur-erreur);
 }
 
 
