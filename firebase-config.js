@@ -16,10 +16,10 @@
    ============================================================ */
 
 const FIREBASE_CONFIG = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyDnWQx0kAltsIsOJS8uueLP3SpuqUQVnTQ",
+  authDomain: "boutique-solidaire.firebaseapp.com",
+  projectId: "boutique-solidaire",
+  storageBucket: "boutique-solidaire.firebasestorage.app",
+  messagingSenderId: "531856056664",
+  appId: "1:531856056664:web:b3305438c98fc5dc3b052d"
 };
