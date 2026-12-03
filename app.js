@@ -12,8 +12,10 @@
      6. Onglet 1 : scan caméra
      7. Onglet 2 : ajout d'article et étiquettes
      8. Onglet 3 : stock actuel
-     9. Onglet 4 : historique, bilans, exports
-    10. Démarrage de l'application
+     9. Onglet 4 : historique, bilans, exports CSV
+    10. Onglet 5 : sauvegardes (exporter / importer)
+    11. Code PIN à l'ouverture
+    12. Démarrage de l'application
 
    RGPD : AUCUNE donnée personnelle (nom, prénom, classe) n'est
    demandée ni enregistrée. Uniquement des données matérielles.
@@ -96,6 +98,8 @@ const PREMIERE_ANNEE_SCOLAIRE = 2026;
 
 const CLE_STOCK = "boutique_solidaire_stock";
 const CLE_HISTORIQUE = "boutique_solidaire_historique";
+const CLE_DERNIERE_SAUVEGARDE = "boutique_solidaire_derniere_sauvegarde"; // date du dernier export
+const CLE_PIN = "boutique_solidaire_pin";                                 // code PIN de l'équipe
 
 /**
  * Lit une table dans le localStorage.
@@ -463,6 +467,7 @@ function rafraichirTout() {
   afficherListeEtiquettes();
   afficherStock();
   afficherHistorique();
+  afficherInfoSauvegarde();
 }
 
 
@@ -1014,6 +1019,26 @@ function mouvementsFiltres() {
   });
 }
 
+/**
+ * Compte les dons (sorties) par catégorie et par usage.
+ * Utilisé par le tableau de l'onglet Bilans ET par l'export CSV du bilan.
+ * @param {Array} mouvements - les mouvements de la période choisie
+ * @returns {Array} une ligne { categorie, pfmp, quotidien, total } par catégorie
+ */
+function calculerBilan(mouvements) {
+  return CATEGORIES.map(function (cat) {
+    const sorties = mouvements.filter(function (m) {
+      return m.type_mvt === MVT_SORTIE && m.categorie === cat.libelle;
+    });
+    return {
+      categorie: cat.libelle,
+      pfmp: sorties.filter(function (m) { return m.usage === USAGES[0]; }).length,
+      quotidien: sorties.filter(function (m) { return m.usage === USAGES[1]; }).length,
+      total: sorties.length
+    };
+  });
+}
+
 function afficherHistorique() {
   remplirSelectAnnees();
   const mouvements = mouvementsFiltres();
@@ -1029,14 +1054,9 @@ function afficherHistorique() {
   $("total-stock").textContent = nbStock;
 
   // --- Bilan des dons par catégorie et par usage ---
-  const lignesBilan = CATEGORIES.map(function (cat) {
-    const sorties = mouvements.filter(function (m) {
-      return m.type_mvt === MVT_SORTIE && m.categorie === cat.libelle;
-    });
-    const pfmp = sorties.filter(function (m) { return m.usage === USAGES[0]; }).length;
-    const quotidien = sorties.filter(function (m) { return m.usage === USAGES[1]; }).length;
-    return "<tr><td>" + echapperHtml(cat.libelle) + "</td><td>" + pfmp + "</td><td>" + quotidien
-      + "</td><td><strong>" + sorties.length + "</strong></td></tr>";
+  const lignesBilan = calculerBilan(mouvements).map(function (ligne) {
+    return "<tr><td>" + echapperHtml(ligne.categorie) + "</td><td>" + ligne.pfmp + "</td><td>" + ligne.quotidien
+      + "</td><td><strong>" + ligne.total + "</strong></td></tr>";
   });
   $("tableau-bilan").innerHTML = lignesBilan.join("");
 
@@ -1129,19 +1149,133 @@ function exporterCsv() {
 }
 
 /**
- * Sauvegarde complète de la base dans un fichier JSON.
+ * Export CSV du BILAN : nombre de dons par catégorie (Stage / Quotidien / Total),
+ * puis les totaux de la période. C'est le tableau utile pour le rapport E3D.
  */
-function sauvegarderJson() {
+function exporterBilanCsv() {
+  const mouvements = mouvementsFiltres();
+  const annee = $("select-annee").value;
+  const lignes = [];
+
+  lignes.push(["Bilan Boutique Solidaire", annee ? "Année " + annee : "Toutes les années"].map(celluleCsv).join(";"));
+  lignes.push("");
+  lignes.push(["Catégorie", "Dons Stage (PFMP)", "Dons Quotidien", "Total dons"].join(";"));
+
+  const bilan = calculerBilan(mouvements);
+  bilan.forEach(function (ligne) {
+    lignes.push([ligne.categorie, ligne.pfmp, ligne.quotidien, ligne.total].map(celluleCsv).join(";"));
+  });
+
+  // Ligne TOTAL (on additionne les colonnes)
+  const somme = function (champ) {
+    return bilan.reduce(function (total, ligne) { return total + ligne[champ]; }, 0);
+  };
+  lignes.push(["TOTAL", somme("pfmp"), somme("quotidien"), somme("total")].map(celluleCsv).join(";"));
+
+  // Les compteurs clés, comme en haut de l'onglet Bilans
+  const compter = function (type) {
+    return mouvements.filter(function (m) { return m.type_mvt === type; }).length;
+  };
+  lignes.push("");
+  lignes.push(["Total entrées", compter(MVT_ENTREE)].map(celluleCsv).join(";"));
+  lignes.push(["Total sorties (dons)", compter(MVT_SORTIE)].map(celluleCsv).join(";"));
+  lignes.push(["Articles retirés (supprimés)", compter(MVT_SUPPRESSION)].map(celluleCsv).join(";"));
+  lignes.push(["Stock disponible aujourd'hui",
+    stock.filter(function (a) { return a.statut === STATUT_EN_STOCK; }).length].map(celluleCsv).join(";"));
+
+  const contenu = "﻿" + lignes.join("\r\n");
+  telechargerFichier("boutique-solidaire-bilan-" + (annee || "toutes-annees") + ".csv", contenu, "text/csv;charset=utf-8");
+  afficherMessage("📊 Bilan CSV téléchargé", "succes");
+}
+
+
+/* ============================================================
+   10. ONGLET 5 : SAUVEGARDES (EXPORTER / IMPORTER)
+   Le fichier de sauvegarde (.json) contient TOUT : le stock et
+   le journal des mouvements. Les statistiques de l'onglet Bilans
+   sont calculées à partir du journal : elles sont donc
+   entièrement récupérées lors d'un import.
+   (Le code PIN, lui, n'est PAS dans le fichier.)
+   ============================================================ */
+
+const JOURS_AVANT_RAPPEL = 7;   // rappel si aucune sauvegarde depuis 7 jours
+
+/**
+ * Crée le fichier de sauvegarde et le télécharge.
+ * @param {string} [suffixe] - ajouté au nom du fichier (ex. "avant-import")
+ */
+function telechargerSauvegarde(suffixe) {
   const sauvegarde = {
     application: "Boutique Solidaire - Lycée Claude Chappe",
     version: 1,
     date_sauvegarde: new Date().toISOString(),
+    nb_articles: stock.length,
+    nb_mouvements: historique.length,
     stock: stock,
     historique: historique
   };
   const contenu = JSON.stringify(sauvegarde, null, 2);   // null, 2 : texte indenté, lisible
-  telechargerFichier("boutique-solidaire-sauvegarde-" + dateIso() + ".json", contenu, "application/json");
-  afficherMessage("💾 Sauvegarde téléchargée", "succes");
+  const nom = "boutique-solidaire-sauvegarde-" + dateIso() + (suffixe ? "-" + suffixe : "") + ".json";
+  telechargerFichier(nom, contenu, "application/json");
+
+  // On retient la date pour le rappel hebdomadaire
+  try {
+    localStorage.setItem(CLE_DERNIERE_SAUVEGARDE, new Date().toISOString());
+  } catch (erreur) {
+    console.error(erreur);
+  }
+}
+
+function sauvegarderJson() {
+  if (stock.length === 0 && historique.length === 0) {
+    afficherMessage("Rien à sauvegarder pour l'instant : la base est vide.", "alerte");
+    return;
+  }
+  telechargerSauvegarde();
+  afficherInfoSauvegarde();
+  afficherMessage("💾 Sauvegarde téléchargée (dossier Téléchargements)", "succes");
+}
+
+/**
+ * Nombre de jours écoulés depuis la dernière sauvegarde (null si jamais).
+ */
+function joursDepuisSauvegarde() {
+  let texte = null;
+  try {
+    texte = localStorage.getItem(CLE_DERNIERE_SAUVEGARDE);
+  } catch (erreur) {
+    console.error(erreur);
+  }
+  const date = texte ? new Date(texte) : null;
+  if (!date || isNaN(date)) {
+    return null;
+  }
+  return Math.floor((Date.now() - date.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+/**
+ * Affiche la date de la dernière sauvegarde (onglet 5)
+ * et le bandeau de rappel en haut de l'écran si besoin.
+ */
+function afficherInfoSauvegarde() {
+  const jours = joursDepuisSauvegarde();
+  let texte;
+  if (jours === null) {
+    texte = "Aucune sauvegarde n'a encore été faite sur cet appareil.";
+  } else if (jours === 0) {
+    texte = "✅ Dernière sauvegarde : aujourd'hui.";
+  } else {
+    texte = "Dernière sauvegarde : il y a " + jours + " jour" + (jours > 1 ? "s" : "") + ".";
+  }
+  $("info-sauvegarde").textContent = texte;
+
+  // Bandeau de rappel : seulement s'il y a des données à protéger
+  const baseVide = stock.length === 0 && historique.length === 0;
+  const enRetard = jours === null || jours >= JOURS_AVANT_RAPPEL;
+  $("rappel-sauvegarde").hidden = baseVide || !enRetard;
+  $("rappel-texte").textContent = jours === null
+    ? "⚠️ Aucune sauvegarde des données n'a été faite."
+    : "⚠️ Pas de sauvegarde depuis " + jours + " jours.";
 }
 
 /**
@@ -1167,9 +1301,10 @@ async function restaurerJson(evenement) {
     return;
   }
 
+  let donnees;
   try {
     const texte = await fichier.text();
-    const donnees = JSON.parse(texte);
+    donnees = JSON.parse(texte);
 
     // Vérifications : le fichier a-t-il la bonne structure ?
     if (!donnees || !Array.isArray(donnees.stock) || !Array.isArray(donnees.historique)) {
@@ -1186,29 +1321,194 @@ async function restaurerJson(evenement) {
     if (!articlesValides || !mouvementsValides) {
       throw new Error("contenu invalide");
     }
-
-    const ok = confirm("Restaurer cette sauvegarde ?\n\n"
-      + donnees.stock.length + " article(s) et " + donnees.historique.length + " mouvement(s).\n"
-      + "⚠️ Les données actuelles de ce navigateur seront REMPLACÉES.");
-    if (!ok) {
-      return;
-    }
-
-    stock = donnees.stock.map(function (a) { return garderChamps(a, CHAMPS_ARTICLE); });
-    historique = donnees.historique.map(function (m) { return garderChamps(m, CHAMPS_MOUVEMENT); });
-    enregistrerTout();
-    etiquettesSelectionnees.clear();
-    rafraichirTout();
-    afficherMessage("📂 Base restaurée : " + stock.length + " article(s)", "succes");
   } catch (erreur) {
     console.error(erreur);
-    afficherMessage("❌ Fichier de sauvegarde illisible ou invalide.", "erreur");
+    afficherMessage("❌ Ce fichier n'est pas une sauvegarde valide. Rien n'a été modifié.", "erreur");
+    return;
+  }
+
+  // Date de la sauvegarde, pour aider à choisir le bon fichier
+  const dateFichier = new Date(donnees.date_sauvegarde);
+  const texteDate = isNaN(dateFichier) ? "date inconnue" : formaterDateHeure(donnees.date_sauvegarde);
+
+  const ok = confirm("Importer cette sauvegarde ?\n\n"
+    + "Fichier du " + texteDate + " :\n"
+    + donnees.stock.length + " article(s) et " + donnees.historique.length + " mouvement(s).\n\n"
+    + "Sur cet appareil actuellement :\n"
+    + stock.length + " article(s) et " + historique.length + " mouvement(s).\n\n"
+    + "⚠️ Les données actuelles seront REMPLACÉES par celles du fichier."
+    + (stock.length > 0 || historique.length > 0
+      ? "\nUne copie de sécurité des données actuelles va d'abord être téléchargée."
+      : ""));
+  if (!ok) {
+    afficherMessage("Import annulé : rien n'a été modifié.", "");
+    return;
+  }
+
+  // Filet de sécurité : on télécharge les données actuelles AVANT de les remplacer
+  if (stock.length > 0 || historique.length > 0) {
+    telechargerSauvegarde("avant-import");
+  }
+
+  stock = donnees.stock.map(function (a) { return garderChamps(a, CHAMPS_ARTICLE); });
+  historique = donnees.historique.map(function (m) { return garderChamps(m, CHAMPS_MOUVEMENT); });
+  enregistrerTout();
+  etiquettesSelectionnees.clear();
+  rafraichirTout();
+  afficherMessage("✅ Sauvegarde importée : " + stock.length + " article(s), "
+    + historique.length + " mouvement(s)", "succes");
+}
+
+
+/* ============================================================
+   11. CODE PIN À L'OUVERTURE
+   ------------------------------------------------------------
+   Un code de 4 à 6 chiffres, partagé par l'équipe, est demandé
+   à chaque ouverture de l'application.
+   ⚠️ C'est une protection contre les ERREURS (un élève qui
+   manipule la tablette sans le vouloir), PAS une vraie sécurité :
+   le code est enregistré en clair dans le navigateur.
+   - Premier lancement : on demande de CHOISIR le code (2 fois).
+   - Code oublié : ouvrir l'adresse de l'appli suivie de
+     ?reinitialiser-pin  (les données ne sont PAS effacées).
+   ============================================================ */
+
+function lirePin() {
+  try {
+    return localStorage.getItem(CLE_PIN);
+  } catch (erreur) {
+    return null;
+  }
+}
+
+function enregistrerPin(code) {
+  try {
+    localStorage.setItem(CLE_PIN, code);
+    return true;
+  } catch (erreur) {
+    console.error(erreur);
+    return false;
+  }
+}
+
+/**
+ * Un code valide = 4 à 6 chiffres, rien d'autre.
+ */
+function pinValide(code) {
+  return /^[0-9]{4,6}$/.test(code);
+}
+
+/**
+ * Prépare l'écran du code PIN : "créer" (pas encore de code) ou "ouvrir".
+ */
+function preparerEcranPin() {
+  const creation = lirePin() === null;
+  $("pin-consigne").textContent = creation
+    ? "Bienvenue ! Choisissez le code PIN de l'équipe (4 à 6 chiffres)."
+    : "Entrez le code PIN de l'équipe";
+  $("label-pin-bis").hidden = !creation;
+  $("pin-saisie-bis").hidden = !creation;
+  $("pin-saisie-bis").required = creation;
+  $("btn-deverrouiller").textContent = creation ? "✅ Enregistrer le code" : "🔓 Ouvrir";
+  $("pin-erreur").textContent = "";
+  $("pin-saisie").value = "";
+  $("pin-saisie-bis").value = "";
+  $("pin-saisie").focus();
+}
+
+function deverrouiller() {
+  document.body.classList.remove("verrouille");
+  $("ecran-pin").hidden = true;
+  afficherOnglet("onglet-scan");
+}
+
+function soumettreDeverrouillage(evenement) {
+  evenement.preventDefault();          // la page ne doit pas se recharger
+  const saisie = $("pin-saisie").value.trim();
+  const pinEnregistre = lirePin();
+
+  // --- Cas 1 : premier lancement, on crée le code ---
+  if (pinEnregistre === null) {
+    if (!pinValide(saisie)) {
+      $("pin-erreur").textContent = "Le code doit contenir 4 à 6 chiffres.";
+      return;
+    }
+    if (saisie !== $("pin-saisie-bis").value.trim()) {
+      $("pin-erreur").textContent = "Les deux codes ne sont pas identiques.";
+      return;
+    }
+    if (!enregistrerPin(saisie)) {
+      $("pin-erreur").textContent = "Impossible d'enregistrer le code sur cet appareil.";
+      return;
+    }
+    deverrouiller();
+    afficherMessage("🔒 Code PIN enregistré. Communiquez-le à l'équipe.", "succes");
+    return;
+  }
+
+  // --- Cas 2 : on vérifie le code ---
+  if (saisie === pinEnregistre) {
+    deverrouiller();
+  } else {
+    $("pin-erreur").textContent = "Code incorrect. Réessayez.";
+    $("pin-saisie").value = "";
+    $("pin-saisie").focus();
+    vibrer(200);
+  }
+}
+
+/**
+ * Formulaire "Changer le code PIN" (onglet 5).
+ */
+function soumettreChangementPin(evenement) {
+  evenement.preventDefault();
+  const actuel = $("pin-actuel").value.trim();
+  const nouveau = $("pin-nouveau").value.trim();
+  const nouveauBis = $("pin-nouveau-bis").value.trim();
+
+  if (actuel !== lirePin()) {
+    afficherMessage("❌ Le code actuel est incorrect.", "erreur");
+    return;
+  }
+  if (!pinValide(nouveau)) {
+    afficherMessage("❌ Le nouveau code doit contenir 4 à 6 chiffres.", "erreur");
+    return;
+  }
+  if (nouveau !== nouveauBis) {
+    afficherMessage("❌ Les deux nouveaux codes ne sont pas identiques.", "erreur");
+    return;
+  }
+  if (enregistrerPin(nouveau)) {
+    $("form-pin").reset();
+    afficherMessage("🔑 Code PIN modifié. Prévenez l'équipe !", "succes");
+  }
+}
+
+/**
+ * Code oublié : l'adresse se terminant par ?reinitialiser-pin efface
+ * UNIQUEMENT le code PIN (le stock et le journal sont conservés).
+ */
+function verifierReinitialisationPin() {
+  const parametres = new URLSearchParams(window.location.search);
+  if (!parametres.has("reinitialiser-pin")) {
+    return;
+  }
+  // On retire le paramètre de l'adresse pour ne pas recommencer au prochain rechargement
+  history.replaceState(null, "", window.location.pathname);
+  if (lirePin() !== null
+      && confirm("Effacer le code PIN de cet appareil ?\n(Le stock et le journal ne sont PAS effacés.)\n"
+        + "Un nouveau code vous sera demandé juste après.")) {
+    try {
+      localStorage.removeItem(CLE_PIN);
+    } catch (erreur) {
+      console.error(erreur);
+    }
   }
 }
 
 
 /* ============================================================
-   10. DÉMARRAGE DE L'APPLICATION
+   12. DÉMARRAGE DE L'APPLICATION
    Grâce à "defer" dans index.html, ce code s'exécute quand
    toute la page HTML est construite.
    ============================================================ */
@@ -1269,8 +1569,16 @@ function initialiser() {
   // Onglet 4
   $("select-annee").addEventListener("change", afficherHistorique);
   $("btn-export-csv").addEventListener("click", exporterCsv);
+  $("btn-export-bilan").addEventListener("click", exporterBilanCsv);
+
+  // Onglet 5 et bandeau de rappel
   $("btn-sauvegarder").addEventListener("click", sauvegarderJson);
+  $("btn-rappel-sauvegarder").addEventListener("click", sauvegarderJson);
   $("input-restaurer").addEventListener("change", restaurerJson);
+  $("form-pin").addEventListener("submit", soumettreChangementPin);
+
+  // Écran du code PIN
+  $("form-deverrouiller").addEventListener("submit", soumettreDeverrouillage);
 
   // Après l'impression, on vide la zone d'impression
   window.addEventListener("afterprint", function () {
@@ -1282,8 +1590,9 @@ function initialiser() {
     navigator.storage.persist();
   }
 
-  // Premier affichage
-  afficherOnglet("onglet-scan");
+  // Premier affichage : l'écran du code PIN (l'appli s'ouvre après le bon code)
+  verifierReinitialisationPin();
+  preparerEcranPin();
 }
 
 initialiser();

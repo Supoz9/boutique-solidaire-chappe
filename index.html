@@ -37,13 +37,39 @@
   <script src="app.js" defer></script>
 </head>
 
-<body>
+<body class="verrouille">
+
+  <!-- ===================== ÉCRAN DU CODE PIN ===================== -->
+  <!-- Affiché à l'ouverture. Tant qu'il est visible, le reste de l'appli est caché
+       (classe "verrouille" sur <body>, gérée par app.js). -->
+  <div id="ecran-pin" class="ecran-pin">
+    <form id="form-deverrouiller" class="carte formulaire carte-pin">
+      <h1>🧥 Boutique Solidaire</h1>
+      <p id="pin-consigne">Entrez le code PIN de l'équipe</p>
+      <label for="pin-saisie" class="visuellement-cache">Code PIN</label>
+      <input type="password" id="pin-saisie" class="champ-pin champ-pin-geant" inputmode="numeric"
+             autocomplete="off" maxlength="6" required>
+      <!-- 2e champ : seulement lors de la création du code (premier lancement) -->
+      <label for="pin-saisie-bis" id="label-pin-bis" hidden>Le même code, une 2e fois</label>
+      <input type="password" id="pin-saisie-bis" class="champ-pin champ-pin-geant" inputmode="numeric"
+             autocomplete="off" maxlength="6" hidden>
+      <p id="pin-erreur" class="pin-erreur" aria-live="assertive"></p>
+      <button type="submit" id="btn-deverrouiller" class="btn btn-principal btn-geant">🔓 Ouvrir</button>
+      <p class="aide">Code oublié ? Demandez-le au professeur responsable de la boutique.</p>
+    </form>
+  </div>
 
   <!-- ===================== EN-TÊTE ===================== -->
   <header class="entete">
     <h1>🧥 Boutique Solidaire</h1>
     <p class="sous-titre">Lycée Claude Chappe — Gestion du stock</p>
   </header>
+
+  <!-- Rappel affiché quand aucune sauvegarde n'a été faite depuis plus de 7 jours -->
+  <div id="rappel-sauvegarde" class="rappel-sauvegarde" hidden>
+    <span id="rappel-texte"></span>
+    <button type="button" id="btn-rappel-sauvegarder" class="btn btn-alerte">⬇️ Sauvegarder</button>
+  </div>
 
   <!-- ===================== CONTENU PRINCIPAL ===================== -->
   <!-- Chaque <section class="onglet"> est un écran. Un seul est visible à la fois
@@ -186,28 +212,68 @@
         </table>
       </div>
 
-      <h3>Exports et sauvegardes</h3>
+      <h3>📄 Exports pour le tableur (LibreOffice / Excel)</h3>
+      <p class="aide">Pour l'année scolaire choisie en haut de cet onglet.</p>
       <div class="pile-boutons">
-        <button type="button" id="btn-export-csv" class="btn btn-principal">
-          📄 Export CSV (LibreOffice / Excel)
+        <button type="button" id="btn-export-bilan" class="btn btn-secondaire">
+          📊 Bilan des dons par catégorie (CSV)
         </button>
-        <button type="button" id="btn-sauvegarder" class="btn btn-secondaire">
-          💾 Sauvegarder la base (JSON)
+        <button type="button" id="btn-export-csv" class="btn btn-secondaire">
+          📄 Journal des mouvements (CSV)
+        </button>
+      </div>
+    </section>
+
+    <!-- ========== ONGLET 5 : SAUVEGARDES ET CODE PIN ========== -->
+    <section id="onglet-sauvegarde" class="onglet" aria-labelledby="titre-sauvegarde">
+      <h2 id="titre-sauvegarde">💾 Sauvegardes</h2>
+
+      <div class="carte encadre-info">
+        <p><strong>Où sont les données ?</strong> Uniquement dans CET appareil, dans la mémoire
+          du navigateur (ou de l'application). Rien n'est envoyé sur Internet.</p>
+        <p>Si le navigateur est effacé, l'appareil perdu ou changé, <strong>seul un fichier de
+          sauvegarde permet de tout récupérer</strong> : stock, journal des mouvements et
+          donc toutes les statistiques.</p>
+      </div>
+
+      <p id="info-sauvegarde" class="compteur-texte"></p>
+
+      <div class="pile-boutons">
+        <button type="button" id="btn-sauvegarder" class="btn btn-principal btn-geant">
+          ⬇️ Exporter une sauvegarde
         </button>
         <!-- Un <label> relié à un <input type="file"> caché : plus joli qu'un champ fichier classique -->
         <label for="input-restaurer" class="btn btn-secondaire">
-          📂 Restaurer la base (JSON)
+          ⬆️ Importer une sauvegarde
         </label>
         <input type="file" id="input-restaurer" accept=".json,application/json" hidden>
       </div>
-      <p class="aide">Conseil : sauvegardez la base régulièrement (par exemple chaque vendredi).
-        Les données sont stockées dans CE navigateur uniquement : si l'historique du navigateur
-        est effacé, seule la sauvegarde JSON permet de tout récupérer.</p>
+      <p class="aide">Conseil : exportez une sauvegarde chaque semaine (par exemple le vendredi)
+        et rangez le fichier sur une clé USB ou un espace de stockage du lycée.
+        Avant un import, une copie de sécurité des données actuelles est téléchargée automatiquement.</p>
+
+      <!-- ========== CODE PIN DE L'ÉQUIPE ========== -->
+      <h3>🔒 Code PIN de l'équipe</h3>
+      <p class="aide">Le code est demandé à chaque ouverture de l'application.
+        Il évite les erreurs de manipulation (ce n'est pas une sécurité forte).</p>
+      <form id="form-pin" class="carte formulaire">
+        <label for="pin-actuel">Code actuel</label>
+        <input type="password" id="pin-actuel" class="champ-pin" inputmode="numeric"
+               autocomplete="off" maxlength="6" required>
+        <label for="pin-nouveau">Nouveau code (4 à 6 chiffres)</label>
+        <input type="password" id="pin-nouveau" class="champ-pin" inputmode="numeric"
+               autocomplete="off" maxlength="6" required>
+        <label for="pin-nouveau-bis">Nouveau code, une 2e fois</label>
+        <input type="password" id="pin-nouveau-bis" class="champ-pin" inputmode="numeric"
+               autocomplete="off" maxlength="6" required>
+        <button type="submit" class="btn btn-secondaire">🔑 Changer le code PIN</button>
+      </form>
+
     </section>
 
   </main>
 
-  <!-- ===================== NAVIGATION EN 4 ONGLETS ===================== -->
+  <!-- ===================== NAVIGATION EN 5 ONGLETS ===================== -->
   <!-- Barre fixée en bas de l'écran : facile à atteindre avec le pouce sur smartphone -->
   <nav class="navigation" aria-label="Navigation principale">
     <button type="button" class="nav-bouton actif" data-onglet="onglet-scan">
@@ -221,6 +287,9 @@
     </button>
     <button type="button" class="nav-bouton" data-onglet="onglet-historique">
       <span class="nav-icone">📊</span><span>Bilans</span>
+    </button>
+    <button type="button" class="nav-bouton" data-onglet="onglet-sauvegarde">
+      <span class="nav-icone">💾</span><span>Sauvegarde</span>
     </button>
   </nav>
 
