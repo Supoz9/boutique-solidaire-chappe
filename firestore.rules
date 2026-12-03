@@ -1,0 +1,84 @@
+// ============================================================
+// BOUTIQUE SOLIDAIRE — Lycée Claude Chappe (Projet E3D)
+// Fichier : firestore.rules
+// Rôle    : RÈGLES DE SÉCURITÉ de la base en ligne Firebase.
+//
+// Ce fichier n'est pas lu par l'application : il faut copier tout
+// son contenu dans la console Firebase :
+//   Firestore Database > onglet « Règles » > coller > « Publier ».
+//
+// Ce que disent ces règles :
+//  - personne ne peut lire ni écrire sans être connecté avec un
+//    compte de l'équipe (liste d'adresses ci-dessous) ;
+//  - un article ne peut jamais être effacé ; seul son statut change ;
+//  - le journal des mouvements est IMMUABLE : on ajoute, on ne
+//    modifie et n'efface jamais (les statistiques sont protégées) ;
+//  - les données doivent avoir la bonne forme (RGPD : aucun champ
+//    en plus, donc ni nom, ni prénom, ni classe).
+// ============================================================
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ⚠️ Adresse(s) e-mail des comptes de l'équipe, EN MINUSCULES.
+    // Pour ajouter un compte : ["compte1@gmail.com", "compte2@gmail.com"]
+    function estMembreEquipe() {
+      return request.auth != null
+        && request.auth.token.email in ["boutiquesolidaire.claudechappe@gmail.com"];
+    }
+
+    function statutValide(statut) {
+      return statut in ["EN_STOCK", "DONNE", "SUPPRIME"];
+    }
+
+    // ----- Articles : un document par article, nommé par son identifiant -----
+    match /articles/{idUnique} {
+      allow read: if estMembreEquipe();
+
+      allow create: if estMembreEquipe()
+        && request.resource.data.keys().hasOnly(
+             ["id_unique", "famille", "categorie", "taille", "usage", "date_entree", "statut"])
+        && request.resource.data.id_unique == idUnique
+        && statutValide(request.resource.data.statut);
+
+      // Seul le statut peut changer (don, suppression, retour en stock)
+      allow update: if estMembreEquipe()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["statut"])
+        && statutValide(request.resource.data.statut);
+
+      allow delete: if false;
+    }
+
+    // ----- Journal des mouvements : on ajoute, jamais de modification -----
+    match /mouvements/{idMvt} {
+      allow read: if estMembreEquipe();
+
+      allow create: if estMembreEquipe()
+        && request.resource.data.keys().hasOnly(
+             ["id_mvt", "horodatage", "type_mvt", "id_unique", "categorie", "taille", "usage", "annee_scolaire"])
+        && request.resource.data.id_mvt == idMvt
+        && request.resource.data.type_mvt in ["ENTREE", "SORTIE", "SUPPRESSION"];
+
+      allow update, delete: if false;
+    }
+
+    // ----- Compteurs : dernier numéro utilisé par préfixe (ex. H-VEST-L) -----
+    match /compteurs/{prefixe} {
+      allow read: if estMembreEquipe();
+
+      allow create: if estMembreEquipe()
+        && request.resource.data.keys().hasOnly(["dernier"])
+        && request.resource.data.dernier is int;
+
+      // Un compteur ne peut que monter : un numéro n'est jamais réutilisé
+      allow update: if estMembreEquipe()
+        && request.resource.data.keys().hasOnly(["dernier"])
+        && request.resource.data.dernier is int
+        && request.resource.data.dernier > resource.data.dernier;
+
+      allow delete: if false;
+    }
+
+    // Tout le reste est interdit
+  }
+}

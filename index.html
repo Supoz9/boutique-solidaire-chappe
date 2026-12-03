@@ -33,7 +33,22 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 
-  <!-- Notre code, chargé en dernier car il utilise les deux bibliothèques -->
+  <!--
+    Firebase (Google) : la base de données EN LIGNE partagée par tous les
+    téléphones et tablettes de l'équipe.
+    - firebase-app       : le "cœur" de Firebase
+    - firebase-auth      : la connexion (email + mot de passe de l'équipe)
+    - firebase-firestore : la base de données (articles et mouvements)
+    Version "compat" : utilisable avec du JavaScript classique (sans modules).
+  -->
+  <script src="https://unpkg.com/firebase@13.2.0/firebase-app-compat.js" defer></script>
+  <script src="https://unpkg.com/firebase@13.2.0/firebase-auth-compat.js" defer></script>
+  <script src="https://unpkg.com/firebase@13.2.0/firebase-firestore-compat.js" defer></script>
+
+  <!-- L'adresse de NOTRE base Firebase (à remplir une seule fois) -->
+  <script src="firebase-config.js" defer></script>
+
+  <!-- Notre code, chargé en dernier car il utilise toutes les bibliothèques -->
   <script src="app.js" defer></script>
 </head>
 
@@ -57,12 +72,31 @@
       <button type="submit" id="btn-deverrouiller" class="btn btn-principal btn-geant">🔓 Ouvrir</button>
       <p class="aide">Code oublié ? Demandez-le au professeur responsable de la boutique.</p>
     </form>
+
+    <!-- Mode EN LIGNE (Firebase) : connexion avec le compte de l'équipe, à la place du code PIN.
+         La connexion est mémorisée : elle n'est demandée qu'une fois par appareil. -->
+    <form id="form-connexion" class="carte formulaire carte-pin" hidden>
+      <h1>🧥 Boutique Solidaire</h1>
+      <p>Connectez-vous avec le compte de l'équipe</p>
+      <label for="connexion-email">Adresse e-mail</label>
+      <input type="email" id="connexion-email" autocomplete="username" required>
+      <label for="connexion-mot-de-passe">Mot de passe</label>
+      <input type="password" id="connexion-mot-de-passe" autocomplete="current-password" required>
+      <p id="connexion-erreur" class="pin-erreur" aria-live="assertive"></p>
+      <button type="submit" id="btn-connexion" class="btn btn-principal btn-geant">🔓 Se connecter</button>
+      <p class="aide">Mot de passe oublié ? Demandez-le au professeur responsable de la boutique.</p>
+    </form>
+
+    <!-- Petit message d'attente pendant le chargement de Firebase -->
+    <p id="chargement" class="carte carte-pin" hidden>⏳ Chargement…</p>
   </div>
 
   <!-- ===================== EN-TÊTE ===================== -->
   <header class="entete">
     <h1>🧥 Boutique Solidaire</h1>
     <p class="sous-titre">Lycée Claude Chappe — Gestion du stock</p>
+    <!-- Mode en ligne : indique si l'appareil est connecté à Internet -->
+    <p id="etat-connexion" class="etat-connexion" hidden></p>
   </header>
 
   <!-- Rappel affiché quand aucune sauvegarde n'a été faite depuis plus de 7 jours -->
@@ -228,12 +262,34 @@
     <section id="onglet-sauvegarde" class="onglet" aria-labelledby="titre-sauvegarde">
       <h2 id="titre-sauvegarde">💾 Sauvegardes</h2>
 
-      <div class="carte encadre-info">
+      <!-- Mode local : les données sont seulement dans l'appareil -->
+      <div id="info-local" class="carte encadre-info">
         <p><strong>Où sont les données ?</strong> Uniquement dans CET appareil, dans la mémoire
           du navigateur (ou de l'application). Rien n'est envoyé sur Internet.</p>
         <p>Si le navigateur est effacé, l'appareil perdu ou changé, <strong>seul un fichier de
           sauvegarde permet de tout récupérer</strong> : stock, journal des mouvements et
           donc toutes les statistiques.</p>
+      </div>
+
+      <!-- Mode en ligne : les données sont dans la base Firebase, partagée par l'équipe -->
+      <div id="info-en-ligne" class="carte encadre-info" hidden>
+        <p><strong>Où sont les données ?</strong> Dans la base en ligne de la boutique (Firebase,
+          serveurs Google en Europe). Tous les appareils connectés au compte de l'équipe voient
+          le même stock, mis à jour en direct.</p>
+        <p>Par précaution, exportez quand même une sauvegarde chaque semaine : c'est votre
+          copie personnelle de toutes les statistiques.</p>
+      </div>
+
+      <!-- Mode en ligne : envoyer dans la base les données restées dans CET appareil
+           (celles enregistrées avant le passage en ligne). Visible seulement s'il y en a. -->
+      <div id="bloc-envoi-local" class="carte encadre-info" hidden>
+        <p><strong>📲 Données trouvées dans cet appareil</strong></p>
+        <p id="texte-envoi-local"></p>
+        <button type="button" id="btn-envoyer-local" class="btn btn-principal">
+          ⬆️ Envoyer ces données dans la base en ligne
+        </button>
+        <p class="aide">Rien n'est effacé : seuls les articles et mouvements absents de la base
+          en ligne y sont ajoutés. On peut le faire plusieurs fois sans créer de doublons.</p>
       </div>
 
       <p id="info-sauvegarde" class="compteur-texte"></p>
@@ -252,7 +308,15 @@
         et rangez le fichier sur une clé USB ou un espace de stockage du lycée.
         Avant un import, une copie de sécurité des données actuelles est téléchargée automatiquement.</p>
 
-      <!-- ========== CODE PIN DE L'ÉQUIPE ========== -->
+      <!-- Mode en ligne : compte connecté et bouton de déconnexion -->
+      <div id="bloc-compte" hidden>
+        <h3>👤 Compte de l'équipe</h3>
+        <p id="texte-compte" class="compteur-texte"></p>
+        <button type="button" id="btn-deconnexion" class="btn btn-secondaire">🚪 Se déconnecter de cet appareil</button>
+      </div>
+
+      <!-- ========== CODE PIN DE L'ÉQUIPE (mode local seulement) ========== -->
+      <div id="bloc-pin">
       <h3>🔒 Code PIN de l'équipe</h3>
       <p class="aide">Le code est demandé à chaque ouverture de l'application.
         Il évite les erreurs de manipulation (ce n'est pas une sécurité forte).</p>
@@ -268,6 +332,7 @@
                autocomplete="off" maxlength="6" required>
         <button type="submit" class="btn btn-secondaire">🔑 Changer le code PIN</button>
       </form>
+      </div>
 
     </section>
 
