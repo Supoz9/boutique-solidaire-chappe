@@ -78,8 +78,10 @@ const MVT_ENTREE = "ENTREE";
 const MVT_SORTIE = "SORTIE";          // un don à un élève
 const MVT_SUPPRESSION = "SUPPRESSION"; // un retrait à la main, qui n'est PAS un don
 
-// Nombre d'étiquettes sur une planche A4 (3 colonnes × 8 lignes)
-const ETIQUETTES_PAR_PAGE = 24;
+// Planche d'étiquettes Agipa réf. 118990 (= Avery L7651) :
+// A4, 5 colonnes × 13 lignes = 65 étiquettes de 38 × 21,2 mm.
+// Les cotes exactes (marges, espaces) sont dans style.css, partie 15.
+const ETIQUETTES_PAR_PAGE = 65;
 
 // Première année scolaire de l'application (pour le sélecteur d'année)
 const PREMIERE_ANNEE_SCOLAIRE = 2026;
@@ -1097,7 +1099,8 @@ function afficherListeEtiquettes() {
 
 function majCompteurEtiquettes() {
   const nb = etiquettesSelectionnees.size;
-  const pages = Math.ceil(nb / ETIQUETTES_PAR_PAGE);
+  // On compte aussi les cases déjà utilisées de la planche entamée
+  const pages = Math.ceil((nb + lireCaseDepart() - 1) / ETIQUETTES_PAR_PAGE);
   $("compteur-etiquettes").textContent = nb === 0
     ? "0 étiquette sélectionnée"
     : nb + " étiquette(s) sélectionnée(s) → " + pages + " planche(s) A4";
@@ -1145,51 +1148,94 @@ function imprimerPlanche() {
 }
 
 /**
- * Prépare les planches A4 (24 étiquettes par page) puis lance l'impression.
+ * Lit la liste déroulante "Commencer à la case n°".
+ * Sert à réutiliser une planche déjà entamée : si les 12 premières
+ * étiquettes ont été décollées, on choisit la case 13.
+ * Les cases sont numérotées de gauche à droite, puis ligne par ligne.
+ * @returns {number} le numéro de la case (de 1 à 65)
+ */
+function lireCaseDepart() {
+  const numero = parseInt($("champ-case-depart").value, 10);
+  if (isNaN(numero) || numero < 1 || numero > ETIQUETTES_PAR_PAGE) {
+    return 1;
+  }
+  return numero;
+}
+
+/**
+ * Prépare les planches A4 (65 étiquettes par page) puis lance l'impression.
  * Utilisée par la planche (articles cochés), par le bouton affiché après
  * l'ajout d'un article et par le bouton "Étiquette" de l'onglet Stock.
  * Chaque étiquette contient : le QR code (= l'identifiant seul),
  * l'identifiant en clair, la taille et la catégorie.
+ * Les premières cases de la 1re planche peuvent être laissées vides
+ * (voir lireCaseDepart) pour finir une planche déjà entamée.
  * @param {string[]} ids - les identifiants des articles à imprimer
  */
 function imprimerEtiquettes(ids) {
   const zone = $("zone-impression");
   zone.innerHTML = "";
 
-  // On découpe la liste en paquets de 24 : un paquet = une page A4
-  for (let debut = 0; debut < ids.length; debut += ETIQUETTES_PAR_PAGE) {
+  // On ajoute des cases vides AVANT les étiquettes :
+  // case de départ 13 → 12 cases vides (déjà utilisées sur la planche).
+  const caseDepart = lireCaseDepart();
+  const cases = [];
+  for (let i = 1; i < caseDepart; i++) {
+    cases.push(null);          // null = case vide, rien n'est imprimé
+  }
+  ids.forEach(function (id) {
+    cases.push(id);
+  });
+
+  // On découpe la liste en paquets de 65 : un paquet = une planche A4
+  for (let debut = 0; debut < cases.length; debut += ETIQUETTES_PAR_PAGE) {
     const page = document.createElement("div");
     page.className = "page-a4";
 
-    ids.slice(debut, debut + ETIQUETTES_PAR_PAGE).forEach(function (id) {
-      const article = trouverArticle(id);
-      if (!article) {
-        return;      // article introuvable (ne devrait pas arriver) : on passe au suivant
-      }
-
+    cases.slice(debut, debut + ETIQUETTES_PAR_PAGE).forEach(function (id) {
       const etiquette = document.createElement("div");
       etiquette.className = "etiquette";
+      page.appendChild(etiquette);
 
+      const article = id === null ? undefined : trouverArticle(id);
+      if (!article) {
+        etiquette.classList.add("etiquette-vide");   // case laissée blanche
+        return;
+      }
+
+      // À gauche : le QR code
       const qr = document.createElement("div");
       qr.className = "qr";
       etiquette.appendChild(qr);
 
+      // À droite : l'identifiant et la taille, écrits en clair
+      const textes = document.createElement("div");
+      textes.className = "etiquette-textes";
+
       const texteId = document.createElement("p");
       texteId.className = "etiquette-id";
       texteId.textContent = article.id_unique;
-      etiquette.appendChild(texteId);
+      textes.appendChild(texteId);
 
       const texteTaille = document.createElement("p");
       texteTaille.className = "etiquette-taille";
-      texteTaille.textContent = "Taille : " + article.taille + " · " + article.categorie;
-      etiquette.appendChild(texteTaille);
+      texteTaille.textContent = "T. " + article.taille + " · " + article.categorie;
+      textes.appendChild(texteTaille);
 
-      page.appendChild(etiquette);
+      etiquette.appendChild(textes);
       dessinerQrCode(qr, article.id_unique);
     });
 
     zone.appendChild(page);
   }
+
+  // On propose la case de départ de la PROCHAINE impression :
+  // la première case restée libre sur la dernière planche.
+  const casesUtilisees = cases.length % ETIQUETTES_PAR_PAGE;
+  const prochaineCase = casesUtilisees === 0 ? 1 : casesUtilisees + 1;
+  $("champ-case-depart").value = String(prochaineCase);
+  afficherMessage("Impression lancée. Sur cette planche, la prochaine case libre est la n° "
+    + prochaineCase + " (déjà choisie pour la prochaine fois).", "succes");
 
   // Petit délai : on laisse le temps aux images des QR codes de s'afficher
   setTimeout(function () {
@@ -2105,6 +2151,19 @@ function initialiser() {
   }
   remplirSelect($("champ-quantite"), quantites);
 
+  // --- Case de départ sur la planche d'étiquettes (1 à 65) ---
+  // Exemple de texte : "13 (ligne 3, colonne 3)"
+  const casesPlanche = [];
+  for (let numero = 1; numero <= ETIQUETTES_PAR_PAGE; numero++) {
+    const ligne = Math.ceil(numero / 5);
+    const colonne = numero - (ligne - 1) * 5;
+    casesPlanche.push({
+      valeur: String(numero),
+      texte: numero + " (ligne " + ligne + ", colonne " + colonne + ")"
+    });
+  }
+  remplirSelect($("champ-case-depart"), casesPlanche);
+
   // --- Remplissage des filtres de l'onglet Stock ---
   remplirSelect($("filtre-categorie"),
     CATEGORIES.map(function (c) { return { valeur: c.libelle, texte: c.libelle }; }), "Toutes les catégories");
@@ -2135,6 +2194,7 @@ function initialiser() {
   $("btn-tout-cocher").addEventListener("click", function () { cocherToutesEtiquettes(true); });
   $("btn-tout-decocher").addEventListener("click", function () { cocherToutesEtiquettes(false); });
   $("btn-imprimer").addEventListener("click", imprimerPlanche);
+  $("champ-case-depart").addEventListener("change", majCompteurEtiquettes);
 
   // Onglet 3
   ["filtre-categorie", "filtre-taille", "filtre-usage"].forEach(function (id) {

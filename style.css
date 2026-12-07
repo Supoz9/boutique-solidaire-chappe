@@ -692,17 +692,34 @@ body:not(.verrouille) .ecran-pin {
 
 
 /* ============================================================
-   15. IMPRESSION : PLANCHES DE 24 ÉTIQUETTES SUR A4
+   15. IMPRESSION : PLANCHES AGIPA 118990 (= AVERY L7651)
    ------------------------------------------------------------
    Feuille A4 = 210 mm × 297 mm
-   3 colonnes × 8 lignes = 24 étiquettes
-   Largeur d'une étiquette : 210 / 3 = 70 mm
-   Hauteur d'une étiquette : 297 / 8 = 37,125 mm
-   (format standard des planches autocollantes 70 × 37 mm)
+   5 colonnes × 13 lignes = 65 étiquettes de 38 × 21,2 mm
+
+   Cotes de la planche (à vérifier avec une règle) :
+     marge du haut   : 10,7 mm   (13 × 21,2 = 275,6 → (297 − 275,6) / 2)
+     marge de gauche :  5 mm
+     espace entre 2 colonnes : 2,5 mm  (5 × 38 + 4 × 2,5 = 200 mm)
+     pas d'espace entre 2 lignes
+
+   ► Si TOUT est décalé de la même façon sur la planche (ex. 2 mm trop
+     bas), il suffit de corriger --decalage-haut ou --decalage-gauche
+     ci-dessous (valeur négative = vers le haut / vers la gauche).
    ============================================================ */
+:root {
+  --planche-marge-haut: 10.7mm;
+  --planche-marge-gauche: 5mm;
+  --etiquette-largeur: 38mm;
+  --etiquette-hauteur: 21.2mm;
+  --espace-colonnes: 2.5mm;
+  --decalage-haut: 0mm;      /* réglage fin selon l'imprimante */
+  --decalage-gauche: 0mm;    /* réglage fin selon l'imprimante */
+}
+
 @media print {
 
-  /* Taille de la page et marges nulles : la grille occupe toute la feuille */
+  /* Taille de la page et marges nulles : c'est NOUS qui plaçons la grille */
   @page {
     size: A4 portrait;
     margin: 0;
@@ -723,13 +740,19 @@ body:not(.verrouille) .ecran-pin {
     display: block;
   }
 
-  /* Une "page-a4" = une feuille imprimée */
+  /* Une "page-a4" = une planche imprimée */
   .page-a4 {
+    box-sizing: border-box;
     width: 210mm;
-    height: 297mm;
+    height: 296mm;                 /* 1 mm de sécurité : évite une page blanche en trop */
+    padding-top: calc(var(--planche-marge-haut) + var(--decalage-haut));
+    padding-left: calc(var(--planche-marge-gauche) + var(--decalage-gauche));
     display: grid;
-    grid-template-columns: repeat(3, 70mm);
-    grid-template-rows: repeat(8, 37.125mm);
+    grid-template-columns: repeat(5, var(--etiquette-largeur));
+    grid-template-rows: repeat(13, var(--etiquette-hauteur));
+    column-gap: var(--espace-colonnes);
+    row-gap: 0;
+    align-content: start;
     overflow: hidden;
     break-after: page;             /* saut de page après chaque planche */
     page-break-after: always;      /* même chose pour les navigateurs plus anciens */
@@ -741,42 +764,61 @@ body:not(.verrouille) .ecran-pin {
     page-break-after: auto;
   }
 
+  /* Une étiquette : le QR code à gauche, les textes à droite */
   .etiquette {
+    box-sizing: border-box;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
-    justify-content: center;
-    padding: 2mm;
+    gap: 1mm;
+    padding: 1.5mm 1.5mm 1.5mm 2mm;
     overflow: hidden;
-    /* pointillés très clairs : repères de découpe si on imprime sur papier normal */
+    /* pointillés très clairs : contour de l'étiquette, utile pour l'essai sur papier normal */
     outline: 0.2mm dashed #cccccc;
     outline-offset: -0.1mm;
   }
 
+  /* Case vide (planche entamée) : on n'imprime rien du tout */
+  .etiquette-vide {
+    outline: none;
+  }
+
+  /* 17 mm : assez grand pour être lu facilement par la caméra du téléphone */
   .etiquette .qr {
-    width: 24mm;
-    height: 24mm;
+    flex: 0 0 17mm;
+    width: 17mm;
+    height: 17mm;
   }
 
   .etiquette .qr img,
   .etiquette .qr canvas {
+    display: block;
     width: 100% !important;
     height: 100% !important;
   }
 
+  .etiquette-textes {
+    flex: 1;
+    min-width: 0;                  /* autorise le texte à revenir à la ligne */
+    overflow: hidden;
+  }
+
   .etiquette-id {
-    margin: 1mm 0 0;
-    font-family: "Courier New", monospace;
-    font-size: 8pt;
+    margin: 0 0 0.8mm;
+    font-family: Arial, sans-serif;
+    font-size: 6.5pt;
     font-weight: 700;
     line-height: 1.1;
+    overflow-wrap: anywhere;       /* un long identifiant passe sur 2 lignes */
   }
 
   .etiquette-taille {
     margin: 0;
     font-family: Arial, sans-serif;
-    font-size: 9pt;
+    font-size: 6pt;
     line-height: 1.1;
+    max-height: 5.6em;             /* 5 lignes au maximum */
+    overflow: hidden;
   }
 
   /* Force l'impression des couleurs exactes (noir bien noir pour le QR code) */

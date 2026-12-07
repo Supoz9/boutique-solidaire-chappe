@@ -155,9 +155,16 @@
       <div id="resultat-ajout" aria-live="polite"></div>
 
       <h2>🏷️ Étiquettes à imprimer</h2>
-      <p class="aide">Cochez les articles puis imprimez. Une planche A4 contient 24 étiquettes
-        (3 colonnes × 8 lignes). Dans la fenêtre d'impression, choisissez
-        <strong>Marges : aucune</strong> et <strong>Échelle : 100 %</strong>.</p>
+      <p class="aide">Cochez les articles puis imprimez. Planches <strong>Agipa réf. 118990</strong>
+        (ou Avery L7651) : 65 étiquettes de 38 × 21,2 mm (5 colonnes × 13 lignes).
+        Dans la fenêtre d'impression, choisissez <strong>Marges : aucune</strong>,
+        <strong>Échelle : 100 %</strong> et décochez <strong>En-têtes et pieds de page</strong>.</p>
+
+      <!-- Pour finir une planche déjà entamée : on saute les cases déjà décollées -->
+      <label for="champ-case-depart">Commencer à la case n°</label>
+      <select id="champ-case-depart"></select>
+      <p class="aide">Les cases se comptent de gauche à droite, puis ligne par ligne.
+        Après chaque impression, l'appli choisit toute seule la prochaine case libre.</p>
 
       <div class="barre-boutons">
         <button type="button" id="btn-tout-cocher" class="btn btn-secondaire">☑️ Tout cocher</button>

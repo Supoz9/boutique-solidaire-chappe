@@ -6,7 +6,7 @@ Application de gestion de stock par QR code pour la Boutique Solidaire — Lycé
 | Fichier | Rôle |
 |---|---|
 | `index.html` | Structure de la page et navigation en 5 onglets (Scan, Ajouter, Stock, Bilans, Sauvegarde) |
-| `style.css` | Apparence mobile-first, gros boutons tactiles, impression de planches A4 de 24 étiquettes (70 × 37 mm) |
+| `style.css` | Apparence mobile-first, gros boutons tactiles, impression sur planches Agipa 118990 / Avery L7651 (65 étiquettes de 38 × 21,2 mm) |
 | `app.js` | Logique métier : stock et historique (base en ligne Firebase ou `localStorage`), scan caméra, QR codes, bilans, exports CSV (journal et bilan), sauvegarde/import JSON, connexion ou code PIN |
 | `firebase-config.js` | Adresse de la base en ligne Firebase (vide = mode local, données dans l'appareil) |
 | `firestore.rules` | Règles de sécurité à copier dans la console Firebase |
