@@ -1402,6 +1402,86 @@ function calculerBilan(mouvements) {
   });
 }
 
+/**
+ * Liste des tailles dans l'ordre du formulaire (XS, S, M... puis 34, 35...).
+ * Sert à afficher les tailles en stock dans le bon ordre.
+ */
+function ordreDesTailles() {
+  let liste = [];
+  Object.keys(TAILLES).forEach(function (groupe) {
+    liste = liste.concat(TAILLES[groupe]);
+  });
+  return liste;
+}
+
+/**
+ * Calcule le STOCK détaillé par catégorie.
+ *  - entrées, dons, retirés : comptés dans les mouvements de la période choisie
+ *  - en stock (PFMP / Quotidien / Total) et tailles : photo d'AUJOURD'HUI
+ * Utilisé par le tableau « Stock par catégorie » ET par son export CSV.
+ * @param {Array} mouvements - les mouvements de la période choisie
+ * @returns {Array} une ligne par catégorie
+ */
+function calculerStockParCategorie(mouvements) {
+  // Les catégories de la liste officielle...
+  const libelles = CATEGORIES.map(function (c) { return c.libelle; });
+  // ...plus d'éventuelles anciennes catégories encore présentes dans le stock
+  // (par exemple si un nom de catégorie a été modifié), pour ne rien oublier
+  stock.concat(mouvements).forEach(function (x) {
+    if (x.categorie && !libelles.includes(x.categorie)) {
+      libelles.push(x.categorie);
+    }
+  });
+
+  const tailles = ordreDesTailles();
+
+  return libelles.map(function (libelle) {
+    // Mouvements de cette catégorie pendant la période
+    const mvts = mouvements.filter(function (m) { return m.categorie === libelle; });
+    const compter = function (type) {
+      return mvts.filter(function (m) { return m.type_mvt === type; }).length;
+    };
+
+    // Articles de cette catégorie présents en stock aujourd'hui
+    const enStock = stock.filter(function (a) {
+      return a.categorie === libelle && a.statut === STATUT_EN_STOCK;
+    });
+
+    // Nombre d'articles par taille, ex : { "M": 3, "L": 2 }
+    const parTaille = {};
+    enStock.forEach(function (a) {
+      parTaille[a.taille] = (parTaille[a.taille] || 0) + 1;
+    });
+    // On range les tailles dans l'ordre du formulaire (les inconnues à la fin)
+    const taillesTriees = Object.keys(parTaille).sort(function (t1, t2) {
+      const i1 = tailles.indexOf(t1) === -1 ? 999 : tailles.indexOf(t1);
+      const i2 = tailles.indexOf(t2) === -1 ? 999 : tailles.indexOf(t2);
+      return i1 - i2;
+    });
+    const texteTailles = taillesTriees.map(function (t) {
+      return t + " ×" + parTaille[t];
+    }).join(", ");
+
+    return {
+      categorie: libelle,
+      entrees: compter(MVT_ENTREE),
+      dons: compter(MVT_SORTIE),
+      retires: compter(MVT_SUPPRESSION),
+      stockPfmp: enStock.filter(function (a) { return a.usage === USAGES[0]; }).length,
+      stockQuotidien: enStock.filter(function (a) { return a.usage === USAGES[1]; }).length,
+      stockTotal: enStock.length,
+      tailles: texteTailles
+    };
+  });
+}
+
+/**
+ * Additionne une colonne d'un tableau de lignes (pour la ligne TOTAL).
+ */
+function sommeColonne(lignes, champ) {
+  return lignes.reduce(function (total, ligne) { return total + ligne[champ]; }, 0);
+}
+
 function afficherHistorique() {
   remplirSelectAnnees();
   const mouvements = mouvementsFiltres();
@@ -1422,6 +1502,33 @@ function afficherHistorique() {
       + "</td><td><strong>" + ligne.total + "</strong></td></tr>";
   });
   $("tableau-bilan").innerHTML = lignesBilan.join("");
+
+  // --- Stock détaillé par catégorie ---
+  const lignesStock = calculerStockParCategorie(mouvements);
+  const htmlStock = lignesStock.map(function (ligne) {
+    return "<tr>"
+      + "<td>" + echapperHtml(ligne.categorie) + "</td>"
+      + "<td>" + ligne.entrees + "</td>"
+      + "<td>" + ligne.dons + "</td>"
+      + "<td>" + ligne.retires + "</td>"
+      + "<td>" + ligne.stockPfmp + "</td>"
+      + "<td>" + ligne.stockQuotidien + "</td>"
+      + "<td><strong>" + ligne.stockTotal + "</strong></td>"
+      + '<td class="cellule-tailles">' + echapperHtml(ligne.tailles || "—") + "</td>"
+      + "</tr>";
+  });
+  // Ligne TOTAL en bas du tableau
+  htmlStock.push('<tr class="ligne-total">'
+    + "<td>TOTAL</td>"
+    + "<td>" + sommeColonne(lignesStock, "entrees") + "</td>"
+    + "<td>" + sommeColonne(lignesStock, "dons") + "</td>"
+    + "<td>" + sommeColonne(lignesStock, "retires") + "</td>"
+    + "<td>" + sommeColonne(lignesStock, "stockPfmp") + "</td>"
+    + "<td>" + sommeColonne(lignesStock, "stockQuotidien") + "</td>"
+    + "<td>" + sommeColonne(lignesStock, "stockTotal") + "</td>"
+    + "<td></td>"
+    + "</tr>");
+  $("tableau-stock-categories").innerHTML = htmlStock.join("");
 
   // --- Journal des mouvements (le plus récent en haut) ---
   const corps = $("tableau-journal");
@@ -1549,6 +1656,40 @@ function exporterBilanCsv() {
   const contenu = "﻿" + lignes.join("\r\n");
   telechargerFichier("boutique-solidaire-bilan-" + (annee || "toutes-annees") + ".csv", contenu, "text/csv;charset=utf-8");
   afficherMessage("📊 Bilan CSV téléchargé", "succes");
+}
+
+/**
+ * Export CSV du STOCK PAR CATÉGORIE (même contenu que le tableau de l'onglet Bilans).
+ */
+function exporterStockCsv() {
+  const mouvements = mouvementsFiltres();
+  const annee = $("select-annee").value;
+  const lignes = [];
+
+  lignes.push(["Stock par catégorie - Boutique Solidaire",
+    annee ? "Année " + annee : "Toutes les années"].map(celluleCsv).join(";"));
+  lignes.push(["Entrées, dons et retirés : pour l'année choisie. En stock : aujourd'hui."].map(celluleCsv).join(";"));
+  lignes.push("");
+  lignes.push(["Catégorie", "Entrées", "Dons", "Retirés",
+    "En stock Stage (PFMP)", "En stock Quotidien", "En stock Total", "Tailles en stock"].join(";"));
+
+  const stockCategories = calculerStockParCategorie(mouvements);
+  stockCategories.forEach(function (ligne) {
+    lignes.push([ligne.categorie, ligne.entrees, ligne.dons, ligne.retires,
+      ligne.stockPfmp, ligne.stockQuotidien, ligne.stockTotal, ligne.tailles].map(celluleCsv).join(";"));
+  });
+  lignes.push(["TOTAL",
+    sommeColonne(stockCategories, "entrees"),
+    sommeColonne(stockCategories, "dons"),
+    sommeColonne(stockCategories, "retires"),
+    sommeColonne(stockCategories, "stockPfmp"),
+    sommeColonne(stockCategories, "stockQuotidien"),
+    sommeColonne(stockCategories, "stockTotal"),
+    ""].map(celluleCsv).join(";"));
+
+  const contenu = "\uFEFF" + lignes.join("\r\n");
+  telechargerFichier("boutique-solidaire-stock-" + (annee || "toutes-annees") + ".csv", contenu, "text/csv;charset=utf-8");
+  afficherMessage("📦 Stock CSV téléchargé", "succes");
 }
 
 
@@ -2207,6 +2348,7 @@ function initialiser() {
   $("select-annee").addEventListener("change", afficherHistorique);
   $("btn-export-csv").addEventListener("click", exporterCsv);
   $("btn-export-bilan").addEventListener("click", exporterBilanCsv);
+  $("btn-export-stock").addEventListener("click", exporterStockCsv);
 
   // Onglet 5 et bandeau de rappel
   $("btn-sauvegarder").addEventListener("click", sauvegarderJson);

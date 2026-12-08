@@ -235,6 +235,30 @@
         </table>
       </div>
 
+      <!-- Stock détaillé par catégorie : ce qui est entré, sorti, et ce qui reste -->
+      <h3>Stock par catégorie</h3>
+      <p class="aide">
+        Entrées, dons et retraits : pour l'année choisie.
+        « En stock » : ce qu'il y a sur les étagères aujourd'hui.
+      </p>
+      <div class="tableau-conteneur">
+        <table class="tableau">
+          <thead>
+            <tr>
+              <th>Catégorie</th>
+              <th>Entrées</th>
+              <th>Dons</th>
+              <th>Retirés</th>
+              <th>En stock : Stage (PFMP)</th>
+              <th>En stock : Quotidien</th>
+              <th>En stock : Total</th>
+              <th>Tailles en stock</th>
+            </tr>
+          </thead>
+          <tbody id="tableau-stock-categories"></tbody>
+        </table>
+      </div>
+
       <h3>Journal des mouvements</h3>
       <p class="aide">Le journal est immuable : aucun mouvement ne peut être supprimé.</p>
       <div class="tableau-conteneur">
@@ -258,6 +282,9 @@
       <div class="pile-boutons">
         <button type="button" id="btn-export-bilan" class="btn btn-secondaire">
           📊 Bilan des dons par catégorie (CSV)
+        </button>
+        <button type="button" id="btn-export-stock" class="btn btn-secondaire">
+          📦 Stock par catégorie (CSV)
         </button>
         <button type="button" id="btn-export-csv" class="btn btn-secondaire">
           📄 Journal des mouvements (CSV)
