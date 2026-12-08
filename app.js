@@ -105,6 +105,7 @@ const CLE_STOCK = "boutique_solidaire_stock";
 const CLE_HISTORIQUE = "boutique_solidaire_historique";
 const CLE_DERNIERE_SAUVEGARDE = "boutique_solidaire_derniere_sauvegarde"; // date du dernier export
 const CLE_PIN = "boutique_solidaire_pin";                                 // code PIN de l'équipe
+const CLE_REGLAGE_IMPRIMANTE = "boutique_solidaire_reglage_imprimante";   // correction d'impression (propre à CET appareil)
 
 /**
  * Lit une table dans le localStorage.
@@ -1163,6 +1164,89 @@ function lireCaseDepart() {
   return numero;
 }
 
+/* ---------- Correction de l'imprimante (réglage propre à CET appareil) ----------
+   Certains pilotes d'imprimante réduisent tout ce qu'on imprime
+   (ex. 96 % : option "Ajuster à la zone imprimable").
+   Pour compenser, on agrandit la grille d'étiquettes (ex. 104 %)
+   et on peut la décaler de quelques millimètres.
+   Ce réglage est gardé dans le localStorage : il ne concerne que
+   l'ordinateur où il a été fait (une autre imprimante n'a pas
+   forcément le même défaut). Il n'est PAS envoyé en ligne. */
+
+const REGLAGE_IMPRIMANTE_PAR_DEFAUT = { echelle: 100, decalageHaut: 0, decalageGauche: 0 };
+
+/**
+ * Lit le réglage de l'imprimante de cet appareil.
+ * @returns {{echelle: number, decalageHaut: number, decalageGauche: number}}
+ */
+function chargerReglageImprimante() {
+  try {
+    const texte = localStorage.getItem(CLE_REGLAGE_IMPRIMANTE);
+    if (texte) {
+      const reglage = JSON.parse(texte);
+      return {
+        echelle: Number(reglage.echelle) || 100,
+        decalageHaut: Number(reglage.decalageHaut) || 0,
+        decalageGauche: Number(reglage.decalageGauche) || 0
+      };
+    }
+  } catch (erreur) {
+    console.error(erreur);      // réglage illisible : on garde les valeurs par défaut
+  }
+  return { ...REGLAGE_IMPRIMANTE_PAR_DEFAUT };
+}
+
+/**
+ * Enregistre le réglage choisi dans les 3 listes déroulantes.
+ */
+function enregistrerReglageImprimante() {
+  const reglage = {
+    echelle: parseFloat($("champ-echelle").value),
+    decalageHaut: parseFloat($("champ-decalage-haut").value),
+    decalageGauche: parseFloat($("champ-decalage-gauche").value)
+  };
+  localStorage.setItem(CLE_REGLAGE_IMPRIMANTE, JSON.stringify(reglage));
+  afficherMessage("Réglage de l'imprimante enregistré sur cet appareil.", "succes");
+}
+
+/**
+ * Transmet le réglage à la feuille de style (variables CSS de la partie 15).
+ * @param {HTMLElement} zone - la zone d'impression
+ */
+function appliquerReglageImprimante(zone) {
+  const reglage = chargerReglageImprimante();
+  zone.style.setProperty("--echelle", String(reglage.echelle / 100));   // 104 → 1.04
+  zone.style.setProperty("--decalage-haut", reglage.decalageHaut + "mm");
+  zone.style.setProperty("--decalage-gauche", reglage.decalageGauche + "mm");
+}
+
+/**
+ * Remplit les 3 listes déroulantes du réglage de l'imprimante
+ * et sélectionne les valeurs enregistrées sur cet appareil.
+ */
+function remplirReglageImprimante() {
+  // Échelle : de 95 % à 106 %, par pas de 0,5 %
+  const echelles = [];
+  for (let valeur = 95; valeur <= 106; valeur += 0.5) {
+    const texte = String(valeur).replace(".", ",") + " %" + (valeur === 100 ? " (aucune correction)" : "");
+    echelles.push({ valeur: String(valeur), texte: texte });
+  }
+  // Décalages : de −8 mm à +8 mm, par pas de 0,5 mm
+  const decalages = [];
+  for (let valeur = -8; valeur <= 8; valeur += 0.5) {
+    const signe = valeur > 0 ? "+" : "";
+    decalages.push({ valeur: String(valeur), texte: signe + String(valeur).replace(".", ",") + " mm" });
+  }
+  remplirSelect($("champ-echelle"), echelles);
+  remplirSelect($("champ-decalage-haut"), decalages);
+  remplirSelect($("champ-decalage-gauche"), decalages);
+
+  const reglage = chargerReglageImprimante();
+  $("champ-echelle").value = String(reglage.echelle);
+  $("champ-decalage-haut").value = String(reglage.decalageHaut);
+  $("champ-decalage-gauche").value = String(reglage.decalageGauche);
+}
+
 /**
  * Prépare les planches A4 (65 étiquettes par page) puis lance l'impression.
  * Utilisée par la planche (articles cochés), par le bouton affiché après
@@ -1176,6 +1260,7 @@ function lireCaseDepart() {
 function imprimerEtiquettes(ids) {
   const zone = $("zone-impression");
   zone.innerHTML = "";
+  appliquerReglageImprimante(zone);   // correction propre à l'imprimante de cet appareil
 
   // On ajoute des cases vides AVANT les étiquettes :
   // case de départ 13 → 12 cases vides (déjà utilisées sur la planche).
@@ -2306,6 +2391,9 @@ function initialiser() {
   }
   remplirSelect($("champ-case-depart"), casesPlanche);
 
+  // --- Réglage de l'imprimante (propre à cet appareil) ---
+  remplirReglageImprimante();
+
   // --- Remplissage des filtres de l'onglet Stock ---
   remplirSelect($("filtre-categorie"),
     CATEGORIES.map(function (c) { return { valeur: c.libelle, texte: c.libelle }; }), "Toutes les catégories");
@@ -2337,6 +2425,9 @@ function initialiser() {
   $("btn-tout-decocher").addEventListener("click", function () { cocherToutesEtiquettes(false); });
   $("btn-imprimer").addEventListener("click", imprimerPlanche);
   $("champ-case-depart").addEventListener("change", majCompteurEtiquettes);
+  $("champ-echelle").addEventListener("change", enregistrerReglageImprimante);
+  $("champ-decalage-haut").addEventListener("change", enregistrerReglageImprimante);
+  $("champ-decalage-gauche").addEventListener("change", enregistrerReglageImprimante);
 
   // Onglet 3
   ["filtre-categorie", "filtre-taille", "filtre-usage"].forEach(function (id) {

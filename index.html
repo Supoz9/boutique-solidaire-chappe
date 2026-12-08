@@ -166,6 +166,24 @@
       <p class="aide">Les cases se comptent de gauche à droite, puis ligne par ligne.
         Après chaque impression, l'appli choisit toute seule la prochaine case libre.</p>
 
+      <!-- Correction si l'imprimante réduit ou décale l'impression.
+           Réglage gardé sur CET appareil uniquement. -->
+      <details class="carte">
+        <summary>🔧 Réglage de l'imprimante (cet appareil)</summary>
+        <p class="aide">À utiliser seulement si l'essai sur papier normal ne tombe pas
+          sur les étiquettes. Mesurez 10 lignes d'étiquettes : il faut 21,2 cm.
+          Exemple : 20,4 cm → l'imprimante réduit à 96 % → choisissez 104 %.</p>
+
+        <label for="champ-echelle">Agrandir l'impression de</label>
+        <select id="champ-echelle"></select>
+
+        <label for="champ-decalage-haut">Décaler vers le bas (− = vers le haut)</label>
+        <select id="champ-decalage-haut"></select>
+
+        <label for="champ-decalage-gauche">Décaler vers la droite (− = vers la gauche)</label>
+        <select id="champ-decalage-gauche"></select>
+      </details>
+
       <div class="barre-boutons">
         <button type="button" id="btn-tout-cocher" class="btn btn-secondaire">☑️ Tout cocher</button>
         <button type="button" id="btn-tout-decocher" class="btn btn-secondaire">⬜ Tout décocher</button>

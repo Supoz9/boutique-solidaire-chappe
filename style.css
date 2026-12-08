@@ -264,6 +264,15 @@ input[type="password"]:not(.champ-pin) {
   background: #fff;
 }
 
+/* Menu repliable (ex. réglage de l'imprimante) */
+summary {
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 44px;              /* assez grand pour le doigt */
+  display: flex;
+  align-items: center;
+}
+
 .formulaire .btn-geant {
   margin-top: 18px;
 }
@@ -715,9 +724,12 @@ body:not(.verrouille) .ecran-pin {
      espace entre 2 colonnes : 2,5 mm  (5 × 38 + 4 × 2,5 = 200 mm)
      pas d'espace entre 2 lignes
 
-   ► Si TOUT est décalé de la même façon sur la planche (ex. 2 mm trop
-     bas), il suffit de corriger --decalage-haut ou --decalage-gauche
-     ci-dessous (valeur négative = vers le haut / vers la gauche).
+   ► Correction de l'imprimante : --echelle, --decalage-haut et
+     --decalage-gauche sont réglés par app.js, à partir du menu
+     « 🔧 Réglage de l'imprimante » (réglage propre à chaque appareil).
+     --echelle agrandit la grille (1.04 = 104 %) pour compenser une
+     imprimante qui réduit tout. Les décalages sont en mm "réels"
+     (valeur négative = vers le haut / vers la gauche).
    ============================================================ */
 :root {
   --planche-marge-haut: 10.7mm;
@@ -725,6 +737,7 @@ body:not(.verrouille) .ecran-pin {
   --etiquette-largeur: 38mm;
   --etiquette-hauteur: 21.2mm;
   --espace-colonnes: 2.5mm;
+  --echelle: 1;              /* 1 = 100 %, pas de correction */
   --decalage-haut: 0mm;      /* réglage fin selon l'imprimante */
   --decalage-gauche: 0mm;    /* réglage fin selon l'imprimante */
 }
@@ -757,12 +770,13 @@ body:not(.verrouille) .ecran-pin {
     box-sizing: border-box;
     width: 210mm;
     height: 296mm;                 /* 1 mm de sécurité : évite une page blanche en trop */
-    padding-top: calc(var(--planche-marge-haut) + var(--decalage-haut));
-    padding-left: calc(var(--planche-marge-gauche) + var(--decalage-gauche));
+    /* Toutes les cotes sont multipliées par --echelle (correction de l'imprimante) */
+    padding-top: max(0mm, calc((var(--planche-marge-haut) + var(--decalage-haut)) * var(--echelle)));
+    padding-left: max(0mm, calc((var(--planche-marge-gauche) + var(--decalage-gauche)) * var(--echelle)));
     display: grid;
-    grid-template-columns: repeat(5, var(--etiquette-largeur));
-    grid-template-rows: repeat(13, var(--etiquette-hauteur));
-    column-gap: var(--espace-colonnes);
+    grid-template-columns: repeat(5, calc(var(--etiquette-largeur) * var(--echelle)));
+    grid-template-rows: repeat(13, calc(var(--etiquette-hauteur) * var(--echelle)));
+    column-gap: calc(var(--espace-colonnes) * var(--echelle));
     row-gap: 0;
     align-content: start;
     overflow: hidden;
