@@ -79,7 +79,7 @@ const MVT_ENTREE = "ENTREE";
 const MVT_SORTIE = "SORTIE";          // un don à un élève
 const MVT_SUPPRESSION = "SUPPRESSION"; // un retrait à la main, qui n'est PAS un don
 
-// Planche d'étiquettes Agipa réf. 118990 (= Avery L7651) :
+// Planche d'étiquettes Agipa réf. 118990 (proche de l'Avery L7651, mais SANS espace entre colonnes) :
 // A4, 5 colonnes × 13 lignes = 65 étiquettes de 38 × 21,2 mm.
 // Les cotes exactes (marges, espaces) sont dans style.css, partie 15.
 const ETIQUETTES_PAR_PAGE = 65;
