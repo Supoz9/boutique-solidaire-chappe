@@ -532,6 +532,18 @@ label.element-liste {
   border-bottom: none;
 }
 
+/* Ligne TOTAL en bas du tableau « Stock par catégorie » */
+.tableau .ligne-total td {
+  font-weight: bold;
+  background: #eef2f0;
+}
+
+/* La liste des tailles peut aller à la ligne si elle est longue */
+.tableau .cellule-tailles {
+  white-space: normal;
+  min-width: 160px;
+}
+
 
 /* ---------- 12. MESSAGE TEMPORAIRE ("toast") ---------- */
 .message {
