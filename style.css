@@ -720,9 +720,10 @@ body:not(.verrouille) .ecran-pin {
 
    Cotes de la planche (à vérifier avec une règle) :
      marge du haut   : 10,7 mm   (13 × 21,2 = 275,6 → (297 − 275,6) / 2)
-     marge de gauche :  5 mm
-     espace entre 2 colonnes : 2,5 mm  (5 × 38 + 4 × 2,5 = 200 mm)
+     marge de gauche : 10 mm   (5 × 38 = 190 → (210 − 190) / 2)
+     pas d'espace entre 2 colonnes (les étiquettes se touchent)
      pas d'espace entre 2 lignes
+     (Attention : le modèle Avery L7651, lui, a 2,5 mm entre colonnes.)
 
    ► Correction de l'imprimante : --echelle, --decalage-haut et
      --decalage-gauche sont réglés par app.js, à partir du menu
@@ -733,10 +734,10 @@ body:not(.verrouille) .ecran-pin {
    ============================================================ */
 :root {
   --planche-marge-haut: 10.7mm;
-  --planche-marge-gauche: 5mm;
+  --planche-marge-gauche: 10mm;
   --etiquette-largeur: 38mm;
   --etiquette-hauteur: 21.2mm;
-  --espace-colonnes: 2.5mm;
+  --espace-colonnes: 0mm;
   --echelle: 1;              /* 1 = 100 %, pas de correction */
   --decalage-haut: 0mm;      /* réglage fin selon l'imprimante */
   --decalage-gauche: 0mm;    /* réglage fin selon l'imprimante */
