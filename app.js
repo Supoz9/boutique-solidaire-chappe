@@ -50,6 +50,7 @@ const CATEGORIES = [
   { code: "CHEM", libelle: "Chemise PFMP" },
   { code: "PANT", libelle: "Pantalon de ville" },
   { code: "JOGG", libelle: "Jogging" },
+  { code: "JUPE", libelle: "Jupe / Robe" },   // jupes et robes regroupées
   { code: "CHAU", libelle: "Chaussures" },
   { code: "BIJO", libelle: "Bijoux" },
   // Fournitures scolaires : utiliser la famille "Mixte" et la taille "TU"
