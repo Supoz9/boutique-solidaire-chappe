@@ -27,7 +27,7 @@
     app.js ou firebase-config.js, on l'oblige à télécharger la nouvelle version.
     Pensez à changer le numéro aux 3 endroits (ici et plus bas) !
   -->
-  <link rel="stylesheet" href="style.css?v=2026-12-08c">
+  <link rel="stylesheet" href="style.css?v=2026-12-10a">
 
   <!--
     Bibliothèques externes légères chargées depuis un CDN :
@@ -52,10 +52,10 @@
   <script src="https://unpkg.com/firebase@13.2.0/firebase-firestore-compat.js" defer></script>
 
   <!-- L'adresse de NOTRE base Firebase (à remplir une seule fois) -->
-  <script src="firebase-config.js?v=2026-12-08c" defer></script>
+  <script src="firebase-config.js?v=2026-12-10a" defer></script>
 
   <!-- Notre code, chargé en dernier car il utilise toutes les bibliothèques -->
-  <script src="app.js?v=2026-12-08c" defer></script>
+  <script src="app.js?v=2026-12-10a" defer></script>
 </head>
 
 <body class="verrouille">
@@ -161,7 +161,9 @@
       <div id="resultat-ajout" aria-live="polite"></div>
 
       <h2>🏷️ Étiquettes à imprimer</h2>
-      <p class="aide">Cochez les articles puis imprimez. Planches <strong>Agipa réf. 118990</strong>
+      <p class="aide">Cochez les articles puis imprimez. Après l'impression, l'appli demande
+        si les étiquettes sont bien sorties : si oui, elles sont notées « imprimées »
+        et ne sont plus proposées. Planches <strong>Agipa réf. 118990</strong>
         (proche de l'Avery L7651) : 65 étiquettes de 38 × 21,2 mm (5 colonnes × 13 lignes).
         Dans la fenêtre d'impression, choisissez <strong>Marges : aucune</strong>,
         <strong>Échelle : 100 %</strong> et décochez <strong>En-têtes et pieds de page</strong>.</p>
@@ -190,6 +192,15 @@
         <select id="champ-decalage-gauche"></select>
       </details>
 
+      <!-- Chaque article garde la date d'impression de son étiquette :
+           par défaut, on ne montre que les étiquettes JAMAIS imprimées. -->
+      <label for="filtre-etiquettes">Afficher</label>
+      <select id="filtre-etiquettes">
+        <option value="a-imprimer" selected>🆕 Étiquettes à imprimer (jamais imprimées)</option>
+        <option value="imprimees">🖨️ Étiquettes déjà imprimées (pour réimprimer)</option>
+        <option value="toutes">Tout le stock</option>
+      </select>
+
       <div class="barre-boutons">
         <button type="button" id="btn-tout-cocher" class="btn btn-secondaire">☑️ Tout cocher</button>
         <button type="button" id="btn-tout-decocher" class="btn btn-secondaire">⬜ Tout décocher</button>
@@ -199,6 +210,11 @@
 
       <button type="button" id="btn-imprimer" class="btn btn-principal btn-geant">
         🖨️ Imprimer une planche d'étiquettes A4
+      </button>
+
+      <!-- Pour les étiquettes imprimées avant cette fonction -->
+      <button type="button" id="btn-noter-imprimees" class="btn btn-secondaire">
+        ✅ Noter les cochées comme déjà imprimées
       </button>
 
       <ul id="liste-etiquettes" class="liste"></ul>
