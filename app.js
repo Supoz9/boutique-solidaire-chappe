@@ -713,6 +713,56 @@ async function changerStatut(idUnique, nouveauStatut, typeMvt, estAutorise) {
 }
 
 /**
+ * Note la date d'impression de l'étiquette sur chaque article
+ * (champ "etiquette_imprimee", ex. "2026-12-10").
+ * Ce n'est PAS un mouvement de stock : le journal ne change pas.
+ * En ligne, la date est enregistrée dans Firebase : tous les appareils
+ * de l'équipe voient donc quelles étiquettes sont déjà imprimées.
+ * @param {string[]} ids - les identifiants des articles
+ * @returns {Promise<boolean>} true si c'est enregistré
+ */
+async function marquerEtiquettesImprimees(ids) {
+  const aujourdhui = dateIso();
+  const modifies = [];
+  ids.forEach(function (id) {
+    const article = trouverArticle(id);
+    if (article) {
+      modifies.push(Object.assign({}, article, { etiquette_imprimee: aujourdhui }));
+    }
+  });
+  if (modifies.length === 0) {
+    return true;
+  }
+
+  // --- Mode en ligne : on écrit par paquets (Firebase accepte 500 écritures par paquet) ---
+  if (MODE_EN_LIGNE) {
+    if (!verifierConnexionInternet()) {
+      return false;
+    }
+    try {
+      for (let debut = 0; debut < modifies.length; debut += 400) {
+        const paquet = db.batch();
+        modifies.slice(debut, debut + 400).forEach(function (article) {
+          paquet.update(refArticle(article.id_unique), { etiquette_imprimee: aujourdhui });
+        });
+        await paquet.commit();
+      }
+    } catch (erreur) {
+      if (erreur && erreur.code === "permission-denied") {
+        afficherMessage("⛔ La base en ligne refuse de noter les étiquettes imprimées : "
+          + "il faut publier les nouvelles règles Firebase (fichier firestore.rules).", "erreur");
+      } else {
+        afficherMessage(messageErreurBase(erreur), "erreur");
+      }
+      return false;
+    }
+  }
+
+  appliquerLocalement(modifies, []);   // aucun mouvement : ce n'est pas une entrée ni une sortie
+  return true;
+}
+
+/**
  * Enregistre la SORTIE d'un article (don à un élève).
  * @returns {Promise<boolean>} true si le don a été enregistré
  */
@@ -1067,9 +1117,7 @@ async function soumettreFormulaireAjout(evenement) {
 function afficherListeEtiquettes() {
   const liste = $("liste-etiquettes");
   // les plus récents en premier : on copie le tableau ([...stock]) puis on l'inverse
-  const articles = [...stock].reverse().filter(function (a) {
-    return a.statut === STATUT_EN_STOCK;
-  });
+  const articles = articlesEtiquettesAffiches();
 
   // on retire de la sélection les articles qui ne sont plus en stock
   etiquettesSelectionnees.forEach(function (id) {
@@ -1080,7 +1128,9 @@ function afficherListeEtiquettes() {
   });
 
   if (articles.length === 0) {
-    liste.innerHTML = '<li class="vide">Aucun article en stock pour le moment.</li>';
+    liste.innerHTML = $("filtre-etiquettes").value === "a-imprimer"
+      ? '<li class="vide">👍 Toutes les étiquettes du stock ont déjà été imprimées.</li>'
+      : '<li class="vide">Aucun article à afficher.</li>';
   } else {
     liste.innerHTML = articles.map(function (a) {
       const coche = etiquettesSelectionnees.has(a.id_unique) ? " checked" : "";
@@ -1090,13 +1140,48 @@ function afficherListeEtiquettes() {
         + '<span class="element-infos">'
         + '<span class="fiche-id">' + echapperHtml(a.id_unique) + "</span><br>"
         + '<span class="element-details">' + echapperHtml(a.categorie) + " · " + echapperHtml(a.taille)
-        + " · " + echapperHtml(a.usage) + "</span>"
+        + " · " + echapperHtml(a.usage) + "</span><br>"
+        + pastilleEtiquette(a)
         + "</span>"
         + "</label>"
         + "</li>";
     }).join("");
   }
   majCompteurEtiquettes();
+}
+
+/**
+ * Les articles EN STOCK à montrer dans la liste, selon le choix "Afficher" :
+ *  - "a-imprimer" : étiquette jamais imprimée (choix par défaut)
+ *  - "imprimees"  : étiquette déjà imprimée (pour en réimprimer une)
+ *  - "toutes"     : tous les articles en stock
+ * Les plus récents en premier.
+ */
+function articlesEtiquettesAffiches() {
+  const filtre = $("filtre-etiquettes").value;
+  // on copie le tableau ([...stock]) puis on l'inverse
+  return [...stock].reverse().filter(function (a) {
+    if (a.statut !== STATUT_EN_STOCK) {
+      return false;
+    }
+    if (filtre === "a-imprimer") {
+      return !a.etiquette_imprimee;
+    }
+    if (filtre === "imprimees") {
+      return Boolean(a.etiquette_imprimee);
+    }
+    return true;
+  });
+}
+
+/**
+ * Petite pastille : étiquette jamais imprimée, ou date de la dernière impression.
+ */
+function pastilleEtiquette(article) {
+  if (article.etiquette_imprimee) {
+    return '<span class="badge badge-imprimee">🖨️ imprimée le ' + echapperHtml(formaterDate(article.etiquette_imprimee)) + "</span>";
+  }
+  return '<span class="badge badge-a-imprimer">🆕 à imprimer</span>';
 }
 
 function majCompteurEtiquettes() {
@@ -1121,16 +1206,65 @@ function clicCaseEtiquette(evenement) {
   majCompteurEtiquettes();
 }
 
+/**
+ * "Tout cocher" coche uniquement les articles AFFICHÉS
+ * (par défaut : ceux dont l'étiquette n'a jamais été imprimée).
+ */
 function cocherToutesEtiquettes(cocher) {
   etiquettesSelectionnees.clear();
   if (cocher) {
-    stock.forEach(function (a) {
-      if (a.statut === STATUT_EN_STOCK) {
-        etiquettesSelectionnees.add(a.id_unique);
-      }
+    articlesEtiquettesAffiches().forEach(function (a) {
+      etiquettesSelectionnees.add(a.id_unique);
     });
   }
   afficherListeEtiquettes();
+}
+
+/**
+ * Bouton "Noter comme déjà imprimées" : pour les étiquettes imprimées
+ * AVANT cette fonction (ou si on a répondu "Annuler" par erreur).
+ */
+async function noterCocheesCommeImprimees() {
+  const ids = [...etiquettesSelectionnees];
+  if (ids.length === 0) {
+    afficherMessage("Cochez d'abord les articles dont l'étiquette est déjà imprimée.", "alerte");
+    return;
+  }
+  if (!confirm("Noter " + ids.length + " étiquette(s) comme déjà imprimée(s) ?\n\n"
+    + "Elles ne seront plus proposées dans « À imprimer ».")) {
+    return;
+  }
+  if (await marquerEtiquettesImprimees(ids)) {
+    etiquettesSelectionnees.clear();
+    afficherListeEtiquettes();
+    afficherMessage("✅ " + ids.length + " étiquette(s) notée(s) comme imprimée(s).", "succes");
+  }
+}
+
+/**
+ * Après la fenêtre d'impression : on demande si les étiquettes sont bien
+ * sorties. Si oui, on les note comme imprimées (avec la date du jour).
+ * On demande, car le navigateur ne dit pas si on a cliqué sur
+ * "Imprimer" ou sur "Annuler".
+ * @param {string[]} ids - les articles qui étaient sur les planches
+ */
+async function demanderSiEtiquettesImprimees(ids) {
+  if (ids.length === 0) {
+    return;
+  }
+  const ok = confirm("Les " + ids.length + " étiquette(s) sont-elles bien sorties de l'imprimante ?\n\n"
+    + "OK : elles seront notées « imprimées » et ne seront plus proposées.\n"
+    + "Annuler : rien n'est noté (par exemple si c'était un essai sur papier normal).");
+  if (!ok) {
+    return;
+  }
+  if (await marquerEtiquettesImprimees(ids)) {
+    ids.forEach(function (id) {
+      etiquettesSelectionnees.delete(id);    // on décoche ce qui vient d'être imprimé
+    });
+    afficherListeEtiquettes();
+    afficherMessage("✅ " + ids.length + " étiquette(s) notée(s) comme imprimée(s).", "succes");
+  }
 }
 
 /**
@@ -1322,6 +1456,16 @@ function imprimerEtiquettes(ids) {
   $("champ-case-depart").value = String(prochaineCase);
   afficherMessage("Impression lancée. Sur cette planche, la prochaine case libre est la n° "
     + prochaineCase + " (déjà choisie pour la prochaine fois).", "succes");
+
+  // Les articles réellement mis sur les planches (sans les cases vides)
+  const idsImprimes = ids.filter(function (id) { return trouverArticle(id); });
+
+  // "afterprint" : le navigateur prévient quand la fenêtre d'impression se ferme.
+  // { once: true } : on n'écoute qu'une seule fois.
+  window.addEventListener("afterprint", function () {
+    // petit délai : on laisse la fenêtre d'impression disparaître complètement
+    setTimeout(function () { demanderSiEtiquettesImprimees(idsImprimes); }, 300);
+  }, { once: true });
 
   // Petit délai : on laisse le temps aux images des QR codes de s'afficher
   setTimeout(function () {
@@ -1874,7 +2018,8 @@ function afficherInfoSauvegarde() {
  * Si quelqu'un avait ajouté un champ "nom" ou "classe" dans le fichier,
  * il serait ignoré.
  */
-const CHAMPS_ARTICLE = ["id_unique", "famille", "categorie", "taille", "usage", "date_entree", "statut"];
+// etiquette_imprimee : date de la dernière impression de l'étiquette ("" = jamais imprimée)
+const CHAMPS_ARTICLE = ["id_unique", "famille", "categorie", "taille", "usage", "date_entree", "statut", "etiquette_imprimee"];
 const CHAMPS_MOUVEMENT = ["id_mvt", "horodatage", "type_mvt", "id_unique", "categorie", "taille", "usage", "annee_scolaire"];
 
 function garderChamps(objet, champsAutorises) {
@@ -2424,6 +2569,11 @@ function initialiser() {
   $("btn-tout-cocher").addEventListener("click", function () { cocherToutesEtiquettes(true); });
   $("btn-tout-decocher").addEventListener("click", function () { cocherToutesEtiquettes(false); });
   $("btn-imprimer").addEventListener("click", imprimerPlanche);
+  $("filtre-etiquettes").addEventListener("change", function () {
+    etiquettesSelectionnees.clear();      // on repart d'une sélection vide quand on change de liste
+    afficherListeEtiquettes();
+  });
+  $("btn-noter-imprimees").addEventListener("click", noterCocheesCommeImprimees);
   $("champ-case-depart").addEventListener("change", majCompteurEtiquettes);
   $("champ-echelle").addEventListener("change", enregistrerReglageImprimante);
   $("champ-decalage-haut").addEventListener("change", enregistrerReglageImprimante);

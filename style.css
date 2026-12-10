@@ -363,6 +363,16 @@ summary {
   background: var(--couleur-erreur);
 }
 
+/* Étiquette QR : jamais imprimée / déjà imprimée */
+.badge-a-imprimer {
+  background: var(--couleur-alerte);
+}
+
+.badge-imprimee {
+  background: var(--couleur-bordure);
+  color: #333;
+}
+
 
 /* ---------- 9. QR CODES À L'ÉCRAN (après un ajout) ---------- */
 .grille-qr {

@@ -37,14 +37,20 @@ service cloud.firestore {
 
       allow create: if estMembreEquipe()
         && request.resource.data.keys().hasOnly(
-             ["id_unique", "famille", "categorie", "taille", "usage", "date_entree", "statut"])
+             ["id_unique", "famille", "categorie", "taille", "usage", "date_entree", "statut",
+              "etiquette_imprimee"])
         && request.resource.data.id_unique == idUnique
         && statutValide(request.resource.data.statut);
 
-      // Seul le statut peut changer (don, suppression, retour en stock)
-      allow update: if estMembreEquipe()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["statut"])
-        && statutValide(request.resource.data.statut);
+      // Seuls 2 changements sont permis :
+      //  - le statut (don, suppression, retour en stock) ;
+      //  - la date d'impression de l'étiquette QR (texte, ex. "2026-12-10").
+      allow update: if estMembreEquipe() && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["statut"])
+          && statutValide(request.resource.data.statut))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["etiquette_imprimee"])
+          && request.resource.data.etiquette_imprimee is string)
+      );
 
       allow delete: if false;
     }
